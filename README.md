@@ -1,1 +1,40 @@
-# app-registro-english
+# Diário Vergara 5.0
+
+PWA para acompanhar o estudo de inglês pelo **Curso Mairo Vergara 5.0 (CIMV 5.0)**.
+Uso individual para duas pessoas (Pedro Neiva e Karoline Alcantara): cada um tem o próprio
+progresso, marcado com simples checks.
+
+## O que o app faz
+- **Hoje**: mostra etapa/módulo atuais, onde você parou, o checklist do módulo
+  (áudio → vídeo → linha a linha → texto+áudio → só áudio → Playlist → Anki) e a rotina
+  diária (Anki, Playlist, Mar em minutos, frases mineradas) conforme a etapa.
+- **Progresso**: metas oficiais de cada etapa (frases no Anki, horas e dias de Mar...).
+- **Histórico**: calendário e lista dos dias estudados (dá para corrigir dias anteriores).
+- **Ajustes**: corrigir o módulo atual, exportar/importar backup, sair.
+
+Estrutura (fonte: central de ajuda oficial): Etapa 1 Fundação (mód. 1–9), 2 Mineração (10–14),
+3 Mar (15–26), 4 Transição Monolíngue (27–34), 5 Monolíngue (35–37), 6 Escrita e Fala (3 módulos;
+numeração 38–40 assumida).
+
+## Rodar localmente
+```bash
+python3 -m http.server 8080   # depois abra http://localhost:8080
+```
+Sem Firebase configurado, o app roda em **modo local** (dados só no aparelho).
+
+## Ligar a nuvem (Firebase) — para sincronizar entre aparelhos
+1. Em https://console.firebase.google.com crie um projeto.
+2. **Authentication → Método de login → E-mail/senha** → ativar.
+3. **Firestore Database → Criar banco** (modo produção) e, em **Regras**, cole o conteúdo de `firestore.rules`.
+4. **Configurações do projeto → Seus apps → Web** → copie o `firebaseConfig` para `firebase-config.js`.
+5. **Authentication → Configurações → Domínios autorizados**: adicione `SEU-USUARIO.github.io`.
+6. Cada pessoa abre o app, toca em *Criar conta*, e escolhe seu nome no primeiro acesso.
+   Depois que as duas contas existirem, desative novos cadastros
+   (Authentication → Configurações → Ações do usuário → desmarcar "Habilitar criação (cadastro)").
+
+## Publicar no GitHub Pages
+Repositório → **Settings → Pages** → Source: a branch desejada, pasta `/ (root)`.
+O link `https://SEU-USUARIO.github.io/app-registro-english/` pode ser aberto no celular e
+instalado: Android (Chrome) *menu → Instalar app*; iPhone (Safari) *Compartilhar → Adicionar à Tela de Início*.
+
+Ao alterar arquivos do app, aumente `VERSION` em `sw.js` para os aparelhos atualizarem.
