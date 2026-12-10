@@ -58,24 +58,17 @@ function subSteps(n) {
 
 const textStage = (n) => stageOf(n).n <= 2;   // etapas 1 e 2: cada aula tem os passos do estudo de texto
 
-// Aulas por módulo: valor confirmado, senão estimativa (sobra da etapa dividida pelos módulos sem número).
-function defaultCount(n) {
-  if (C.KNOWN_LESSONS[n]) return C.KNOWN_LESSONS[n];
-  const st = stageOf(n);
-  let left = C.LESSONS_PER_STAGE[st.n];
-  const unknown = [];
-  for (let k = st.from; k <= st.to; k++) { if (C.KNOWN_LESSONS[k]) left -= C.KNOWN_LESSONS[k]; else unknown.push(k); }
-  const idx = unknown.indexOf(n);
-  return Math.max(1, Math.floor(left / unknown.length) + (idx < left % unknown.length ? 1 : 0));
-}
-const isConfirmed = (n) => !!C.KNOWN_LESSONS[n] || !!(S.mods[n] && S.mods[n].confirmed);
+// Aulas por módulo: quantidade real do portal (content.js).
+function defaultCount(n) { return (n in C.KNOWN_LESSONS) ? C.KNOWN_LESSONS[n] : 1; }
+const hasLessons = (n) => lessonsOf(n).length > 0;
+const isConfirmed = (n) => (n in C.KNOWN_LESSONS) || !!(S.mods[n] && S.mods[n].confirmed);
 
 // Ajusta o tamanho da lista de aulas. Não remove aulas já marcadas.
 function resizeLessons(m, size) {
   const L = m.lessons;
   let lastDone = -1;
   L.forEach((l, i) => { if (l.done || Object.keys(l.sub || {}).length || l.t) lastDone = i; });
-  size = Math.max(size, lastDone + 1, 1);
+  size = Math.max(size, lastDone + 1, 0);
   while (L.length < size) L.push({ t: "", done: null, kind: "aula", sub: {} });
   L.length = size;
   if (m.done && !L.every((l) => !!l.done)) m.done = null;
@@ -173,7 +166,7 @@ function metric(name, stage) {
   const inStage = days.filter((d) => d.stage === stage.n);
   const sum = (arr, k) => arr.reduce((a, d) => a + Number((d.vals || {})[k] || 0), 0);
   switch (name) {
-    case "modulos": { let c = 0; for (let n = stage.from; n <= stage.to; n++) if ((S.mods[n] && S.mods[n].done)) c++; return c; }
+    case "modulos": { let c = 0; for (let n = stage.from; n <= stage.to; n++) if ((S.mods[n] && S.mods[n].done) || !hasLessons(n)) c++; return c; }
     case "frases": return sum(inStage, "frases");
     case "frasesTotal": return sum(days, "frases");
     case "marH": return sum(inStage, "mar") / 60;
@@ -292,7 +285,7 @@ function advance() {
   if (cur === stage.to) {
     const unmet = (C.GOALS[stage.n] || []).filter((g) => g.m !== "modulos" && metric(g.m, stage) < g.t * 0.98);
     if (unmet.length) {
-      const msg = "Você está concluindo a etapa " + stage.n + " (" + stage.name + "), mas ainda faltam metas:\n\n" +
+      const msg = "Você está concluindo a fase " + stage.name + " (etapa " + stage.n + "), mas ainda faltam metas:\n\n" +
         unmet.map((g) => `• ${g.label}: ${fmtNum(metric(g.m, stage))} de ${g.t}`).join("\n") +
         "\n\nA metodologia recomenda cumprir tudo antes de avançar. Avançar mesmo assim?";
       if (!confirm(msg)) { render(); return; }
@@ -302,11 +295,13 @@ function advance() {
     const m = ensureMod(cur);
     m.done = todayStr();
     for (const l of m.lessons) l.done ||= todayStr();
-    s.cur.module = Math.min(C.LAST_MODULE, cur + 1);
+    let nx = Math.min(C.LAST_MODULE, cur + 1);
+    while (nx < C.LAST_MODULE && !hasLessons(nx)) { ensureMod(nx).done = todayStr(); nx++; }
+    s.cur.module = nx;
   });
   burst(); buzz([20, 40, 20]);
   const next = stageOf(S.cur.module);
-  if (next.n !== stage.n) toast(`Nova etapa: ${next.n} – ${next.name} 🎉`);
+  if (next.n !== stage.n) toast(`${next.emoji} Bem-vindo à fase ${next.name}! 🎉`);
   else if (cur === C.LAST_MODULE) toast("Último módulo concluído! 🎉");
   else toast(`Módulo ${cur} concluído ✅`);
   window.scrollTo(0, 0);
@@ -372,6 +367,7 @@ const ICON = {
   progress: '<svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-7"/></svg>',
   history: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/></svg>',
+  method: '<svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.7 4.5 5v12c2.5-.3 5.5 0 7.5 1.5 2-1.5 5-1.8 7.5-1.5V5C17 4.7 14 5 12 6.5zM12 6.5v12"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path d="M8 10l4 4 4-4"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.7 4.5 5v12c2.5-.3 5.5 0 7.5 1.5 2-1.5 5-1.8 7.5-1.5V5C17 4.7 14 5 12 6.5zM12 6.5v12"/></svg>',
 };
@@ -461,6 +457,16 @@ function lessonCard() {
   </section>`;
 }
 
+function phaseStrip(clickable = true) {
+  const cur = stageOf(S.cur.module);
+  return `<div class="phases">${C.STAGES.map((st) => {
+    const done = S.cur.module > st.to || metric("modulos", st) === st.to - st.from + 1;
+    const now = st.n === cur.n;
+    return `<button class="ph ${now ? "now" : ""} ${done && !now ? "ok" : ""}" style="--c1:${st.color}" ${clickable ? `data-act="tab" data-id="method"` : ""}>
+      <span>${done && !now ? "✅" : st.emoji}</span><b>${esc(st.name)}</b><small>Mód. ${st.from}–${st.to}</small></button>`;
+  }).join("")}</div>`;
+}
+
 function renderToday() {
   const cur = S.cur.module;
   const stage = stageOf(cur);
@@ -487,16 +493,17 @@ function renderToday() {
     <div class="streak" title="Dias seguidos estudando">🔥 <b>${sk}</b></div>
   </header>
 
-  <section class="hero">
+  <section class="hero" style="--c1:${stage.color};--c2:${stage.color2}">
     <div class="herotxt">
-      <small>Onde você parou</small>
-      <h2>Etapa ${stage.n} · ${esc(stage.name)}</h2>
+      <small>Onde você parou · Etapa ${stage.n}</small>
+      <h2 class="phase">${stage.emoji} ${esc(stage.name)}</h2>
       <p class="big">Módulo ${cur} <span>de ${C.LAST_MODULE}</span></p>
     </div>
     ${ring(p.total ? (p.done / p.total) * 100 : 0, `${p.done}/${p.total}`, "aulas")}
     <p class="muted">${last ? `Último estudo: <b>${relDate(last.date)}</b>${last.text ? ` — ${esc(last.text)}` : ""}` : "Você ainda não registrou nada. Vamos começar! 🚀"}</p>
     ${pend}
   </section>
+  ${phaseStrip()}
 
   ${lessonCard()}
 
@@ -552,9 +559,9 @@ function renderProgress() {
     for (let n = st.from; n <= st.to; n++) { const p = modProgress(n); al += p.done; at += p.total; }
     const state = done === total ? "ok" : st.n === cur.n ? "now" : S.cur.module > st.to ? "ok" : "";
     const goals = st.n === cur.n || done > 0 ? (C.GOALS[st.n] || []) : [];
-    return `<div class="card stage ${state}">
-      <div class="cardhead"><h3>${state === "ok" ? "✅ " : ""}Etapa ${st.n} · ${esc(st.name)}</h3><span class="count">${done}/${total} mód.</span></div>
-      <p class="muted">Módulos ${st.from}–${st.to} · ${st.months} · ${al}/${at} aulas</p>
+    return `<div class="card stage ${state}" style="--c1:${st.color}">
+      <div class="cardhead"><h3 class="phase">${state === "ok" ? "✅" : st.emoji} ${esc(st.name)}</h3><span class="count">${done}/${total} mód.</span></div>
+      <p class="muted">Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${st.months} · ${al}/${at} aulas${st.vocab ? ` · ~${st.vocab.toLocaleString("pt-BR")} palavras` : ""}</p>
       ${bar(at ? (al / at) * 100 : 0, state === "ok" ? "ok" : "")}
       ${st.n === cur.n ? `<p class="muted">${esc(st.resumo)}</p>` : ""}
       ${goals.filter((g) => g.m !== "modulos").map((g) => {
@@ -575,6 +582,35 @@ function renderProgress() {
     <div class="goal"><span>🔥 Sequência atual</span><b>${streak()} dia(s)</b></div>
   </section>
   ${stageCards}`;
+}
+
+function renderMethod() {
+  const M = window.METHOD;
+  const cur = stageOf(S.cur.module);
+  return `
+  <header class="top"><div><h1>Método</h1><p>Curso Mairo Vergara 5.0</p></div></header>
+  ${phaseStrip(false)}
+  <section class="card prose">
+    <h3>O curso em 5 fases</h3>
+    ${M.COURSE_INTRO}
+    ${C.STAGES.map((st) => {
+      let aulas = 0; for (let n = st.from; n <= st.to; n++) aulas += lessonsOf(n).length;
+      return `<details class="phasebox" style="--c1:${st.color}" ${st.n === cur.n ? "open" : ""}>
+        <summary><span class="phase">${st.emoji} ${esc(st.name)}</span><small>Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${aulas} aulas · ${st.months}</small></summary>
+        <p><b>${esc(st.resumo)}</b></p>${M.STAGE_TEXT[st.n] || ""}
+      </details>`;
+    }).join("")}
+    ${M.STAGE6}
+  </section>
+  <section class="card prose">
+    <h3>Método Mairo Vergara</h3>
+    <p class="muted">As fases do estudo de cada texto aparecem nos passos de cada aula: <b>Desvendar</b> (linha a linha), <b>Praticar</b> (ler + ouvir) e <b>Dominar</b> (só áudio).</p>
+    ${M.METHOD.map((x) => `<details class="mbox" id="m-${x.id}">
+      <summary><span>${x.icon}</span><b>${esc(x.title)}</b></summary>
+      <p class="resumo"><b>Resumo:</b> ${esc(x.summary)}</p>
+      ${x.html}
+    </details>`).join("")}
+  </section>`;
 }
 
 function renderHistory() {
@@ -618,7 +654,7 @@ function renderHistory() {
 
 function renderSettings() {
   const opts = [];
-  for (let n = 1; n <= C.LAST_MODULE; n++) opts.push(`<option value="${n}" ${n === S.cur.module ? "selected" : ""}>Módulo ${n} — Etapa ${stageOf(n).n} (${esc(stageOf(n).name)})</option>`);
+  for (let n = 1; n <= C.LAST_MODULE; n++) if (hasLessons(n)) opts.push(`<option value="${n}" ${n === S.cur.module ? "selected" : ""}>${stageOf(n).name} — Módulo ${n} (${lessonsOf(n).length} aulas)</option>`);
   return `
   <header class="top"><div><h1>Ajustes</h1><p>${esc(session.name)} · ${session.mode === "cloud" ? "☁️ sincronizado na nuvem" : "📱 modo local (só neste aparelho)"}</p></div></header>
   <section class="card">
@@ -629,8 +665,8 @@ function renderSettings() {
   <section class="card">
     <h3>Aulas por módulo</h3>
     <p class="muted">Confira no portal quantas aulas cada módulo tem e ajuste aqui. Os marcados com “estimado” ainda não foram confirmados. Aulas que você já marcou nunca são apagadas.</p>
-    ${C.STAGES.map((st) => `<details ${st.n === stageOf(S.cur.module).n ? "open" : ""}><summary>Etapa ${st.n} · ${esc(st.name)}</summary><div class="countgrid">${
-      Array.from({ length: st.to - st.from + 1 }, (_, k) => { const n = st.from + k; return `<label class="${isConfirmed(n) ? "" : "est"}"><span>Módulo ${n}${isConfirmed(n) ? "" : " <i>estimado</i>"}</span><input type="number" inputmode="numeric" min="1" max="200" value="${lessonsOf(n).length}" data-field="count:${n}"></label>`; }).join("")
+    ${C.STAGES.map((st) => `<details ${st.n === stageOf(S.cur.module).n ? "open" : ""}><summary>${st.emoji} ${esc(st.name)} <small>· módulos ${st.from}–${st.to}</small></summary><div class="countgrid">${
+      Array.from({ length: st.to - st.from + 1 }, (_, k) => { const n = st.from + k; return `<label class="${isConfirmed(n) ? "" : "est"}"><span>Módulo ${n}${isConfirmed(n) ? "" : " <i>estimado</i>"}</span><input type="number" inputmode="numeric" min="1" max="200" value="${lessonsOf(n).length}" min="0" data-field="count:${n}"></label>`; }).join("")
     }</div></details>`).join("")}
   </section>
   <section class="card">
@@ -647,14 +683,14 @@ function renderSettings() {
 }
 
 function shell(inner) {
-  const tabs = [["today", "Hoje"], ["progress", "Progresso"], ["history", "Histórico"], ["settings", "Ajustes"]];
+  const tabs = [["today", "Hoje"], ["progress", "Progresso"], ["method", "Método"], ["history", "Histórico"], ["settings", "Ajustes"]];
   return `<main>${inner}</main>
   <nav>${tabs.map(([id, lb]) => `<button class="${view === id ? "on" : ""}" data-act="tab" data-id="${id}">${ICON[id]}<span>${lb}</span></button>`).join("")}</nav>`;
 }
 
 function render() {
   if (!session || !S) return;
-  const fn = { today: renderToday, progress: renderProgress, history: renderHistory, settings: renderSettings }[view];
+  const fn = { today: renderToday, progress: renderProgress, method: renderMethod, history: renderHistory, settings: renderSettings }[view];
   const keep = window.scrollY;
   const kept = [...document.querySelectorAll(".sheet textarea, .sheet input")].map((e) => e.value);
   $app.innerHTML = shell(fn());
@@ -868,7 +904,7 @@ document.addEventListener("change", (e) => {
   if (f === "note") update((s) => { ensureDay(viewDate).note = el.value; });
   else if (f.startsWith("count:")) {
     const n = Number(f.slice(6));
-    const want = Math.max(1, Math.min(200, Math.floor(Number(el.value) || 1)));
+    const want = Math.max(0, Math.min(200, Math.floor(Number(el.value) || 0)));
     let got = want;
     update((s) => { const m = ensureMod(n); got = resizeLessons(m, want); m.confirmed = true; });
     toast(got === want ? `Módulo ${n}: ${got} aulas ✅` : `Módulo ${n}: ficou com ${got} (há aulas marcadas além de ${want})`);

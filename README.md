@@ -12,6 +12,8 @@ progresso, marcado com simples checks.
   aulas, deslize para concluir o módulo.
   O curso tem 314 aulas (95/65/69/41/14/30 por etapa); a divisão por módulo não é pública, então
   o app começa com uma estimativa e você cola os títulos reais em *Editar aulas*.
+- **Método**: o curso em 5 fases (Fundação, Mineração, Mar, Transição, Monolíngue) e o texto completo do
+  Método Mairo Vergara (Desvendar, Praticar, Dominar, Anki, Sentence Mining, tradução bidirecional, shadowing).
 - **Progresso**: metas oficiais de cada etapa (frases no Anki, horas e dias de Mar...).
 - **Histórico**: calendário e lista dos dias estudados (dá para corrigir dias anteriores).
 - **Ajustes**: corrigir o módulo atual, exportar/importar backup, sair.
