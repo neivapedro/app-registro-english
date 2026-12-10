@@ -912,3 +912,7 @@ main.hasmini { padding-bottom: calc(var(--nav-h) + 150px + env(safe-area-inset-b
 .mbtn.big svg.fill { width: 24px; height: 24px; }
 .notelabel > input[type=text], .notelabel > input[type=url], .notelabel > select { margin-top: 6px; font-size: .9375rem; }
 body:has(#mini) #toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-inset-bottom)); }
+.gplay { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 12px 0 8px; border: 0; border-radius: 999px; background: var(--ph-base); color: #fff; font: inherit; font-size: .8125rem; font-weight: 700; cursor: pointer; flex: none; }
+.gplay svg.fill { width: 18px; height: 18px; }
+details.fgroup > summary small { margin-right: 4px; }
+.howplay { margin: -4px 4px 12px; font-size: .8125rem; color: var(--ink2); line-height: 1.45; }

@@ -394,7 +394,9 @@ function act(name, el) {
     case "drivesave": saveDrive(); break;
     case "pscan": driveTried = ""; scanDrive(); break;
     case "fopen": openFolders.has(id) ? openFolders.delete(id) : openFolders.add(id); render(); break;
-    case "pfolder": case "ptrack": { const f = playables().find((x) => x.id === id); if (f) playList(queueOf([f]), name === "ptrack" ? i : 0, "folder"); break; }
+    case "pfolder": { const f = playables().find((x) => x.id === id); if (f) playList(queueOf([f]), 0, "folder"); break; }   // aula inteira, sem parar
+    case "ptrack": { const f = playables().find((x) => x.id === id); if (f && f.files[i]) playList(queueOf([{ ...f, files: [f.files[i]] }]), 0, "one"); break; }   // só esta frase
+    case "pgroup": { const fs = playables().filter((f) => f.path.length > 1 && f.path[0] === id); if (fs.length) playList(queueOf(fs), 0, "module"); break; }   // módulo inteiro, aula após aula
     case "pmine": { const mine = myPlaylist(); if (mine.length) playList(queueOf(mine), 0, "mine"); break; }
     case "ptoggleadd": update((s) => { const L = (s.playlist ||= []); const k = L.indexOf(id); if (k >= 0) L.splice(k, 1); else L.push(id); }); buzz(8); break;
     case "pdropold": { const mine = myPlaylist(); if (mine.length) { const old = mine[0].id; update((s) => { s.playlist = (s.playlist || []).filter((x) => x !== old); }); toast("Aula mais antiga tirada da playlist"); } break; }
@@ -1844,7 +1846,7 @@ document.addEventListener("keydown", (e) => {
 /* ───────────────────────── eventos ───────────────────────── */
 document.addEventListener("click", (e) => {
   const a = e.target.closest("[data-act]");
-  if (a && S) { act(a.dataset.act, a); return; }
+  if (a && S) { if (a.closest("summary")) e.preventDefault();   /* botão dentro do título do módulo não abre/fecha a lista */ act(a.dataset.act, a); return; }
   const p = e.target.closest("[data-profile]");
   if (p) { const name = C.PROFILES[Number(p.dataset.profile)]; const id = name.split(" ")[0].toLowerCase(); localStorage.setItem(LS + "last", id); startSession({ mode: "local", id, name }, localStore.load(id)); return; }
   const pn = e.target.closest("[data-pickname]");
@@ -2402,7 +2404,9 @@ function nextTrack(auto) {
   if (auto) {
     const kind = Q.kind;
     Q = { list: [], i: -1, kind: "", errs: 0 }; audioEl.removeAttribute("src"); audioEl.load(); render();
-    if (kind === "mine") finishPlaylist(); else toast("🎵 Fim da lista");
+    if (kind === "mine") finishPlaylist();
+    else if (kind === "module") toast("🎵 Fim do módulo");
+    else if (kind === "folder") toast("🎵 Fim da aula");
   }
 }
 function prevTrack() {
@@ -2521,10 +2525,11 @@ function renderPlaylist() {
     <p class="foot">Ouça a playlist completa 1 vez por dia, com atenção (pode ser caminhando ou dirigindo). Não leia o texto enquanto ouve. Ao terminar, “Ouvir a Playlist” é marcado na rotina.</p>
   </section>
   <h2 class="sect">📚 Todas as aulas <small>${all.length}</small><button class="textbtn sectbtn" data-act="pscan" ${driveScan ? "disabled" : ""}>${ic("repeat")}Atualizar</button></h2>
+  <p class="howplay">▶ <b>Tudo</b> no módulo: todas as aulas seguidas · ▶ na aula: a aula inteira · toque numa frase: só ela</p>
   ${scanning}
   ${driveErr ? `<p class="band warn">${emo("⚠️", "xs")}<span>${esc(driveErr)}</span></p>` : ""}
   ${all.length ? groups.map((gr) => gr.name
-    ? `<details class="card fgroup" data-grp="${esc(gr.name)}" ${openGroups.has(gr.name) ? "open" : ""}><summary><b>${esc(gr.name)}</b><small>${gr.items.length} ${gr.items.length === 1 ? "pasta" : "pastas"}</small>${ic("chev")}</summary><div class="flist">${gr.items.map(folderRow).join("")}</div></details>`
+    ? `<details class="card fgroup" data-grp="${esc(gr.name)}" ${openGroups.has(gr.name) ? "open" : ""}><summary><b>${esc(gr.name)}</b><small>${gr.items.length} ${gr.items.length === 1 ? "aula" : "aulas"} · ${gr.items.reduce((a, f) => a + f.files.length, 0)} áudios</small><button class="gplay" data-act="pgroup" data-id="${esc(gr.name)}" aria-label="Tocar ${esc(gr.name)} inteiro"><svg viewBox="0 0 24 24" class="fill"><path d="M8 5.5v13l10.5-6.5z"/></svg>Tudo</button>${ic("chev")}</summary><div class="flist">${gr.items.map(folderRow).join("")}</div></details>`
     : `<section class="card fgroup"><div class="flist">${gr.items.map(folderRow).join("")}</div></section>`).join("")
     : driveScan ? "" : `<section class="card empty"><span class="bigemo">📂</span><p>Nenhum áudio encontrado ainda.<br>Confira a pasta em Ajustes → Playlist e toque em Atualizar.</p></section>`}
   ${driveTree && driveTree.folder === SH.drive.folder ? `<p class="foot">Lista atualizada ${relTime(driveTree.at)}. Colocou áudios novos no Drive? Toque em Atualizar.</p>` : ""}`;
