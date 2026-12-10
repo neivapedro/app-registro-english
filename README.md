@@ -12,6 +12,12 @@ progresso, marcado com simples checks.
   aulas, deslize para concluir o módulo.
   O curso tem 314 aulas (95/65/69/41/14/30 por etapa); a divisão por módulo não é pública, então
   o app começa com uma estimativa e você cola os títulos reais em *Editar aulas*.
+- **Playlist**: os áudios das aulas tocados direto de uma pasta do Google Drive (compartilhada por link
+  e lida com uma chave de API do Google, sem cartão). Cada pessoa monta a sua playlist do dia; ao
+  terminar de ouvir, "Ouvir a Playlist" é marcado na rotina. Configuração em Ajustes → Playlist.
+- **Shadowing**: vídeos do YouTube tocados dentro do app (player do próprio YouTube), com contagem de
+  tempo, etapas Input → Shadowing → Output e medalhas próprias. Os links são adicionados em
+  Ajustes → Vídeos de shadowing e valem para os dois perfis (documento `shared/app` no Firestore).
 - **Método**: o curso em 6 fases (Fundação, Mineração, Mar, Transição, Monolíngue, Escrita e Fala) e o texto completo do
   Método Mairo Vergara (Desvendar, Praticar, Dominar, Anki, Sentence Mining, tradução bidirecional, shadowing).
 - **Progresso**: metas oficiais de cada etapa (frases no Anki, horas e dias de Mar...).
@@ -19,8 +25,7 @@ progresso, marcado com simples checks.
 - **Ajustes**: corrigir o módulo atual, exportar/importar backup, sair.
 
 Estrutura (fonte: central de ajuda oficial): Etapa 1 Fundação (mód. 1–9), 2 Mineração (10–14),
-3 Mar (15–26), 4 Transição Monolíngue (27–34), 5 Monolíngue (35–37), 6 Escrita e Fala (3 módulos;
-numeração 38–40 assumida).
+3 Mar (15–26), 4 Transição Monolíngue (27–34), 5 Monolíngue (35–37), 6 Escrita e Fala (módulo 38, 7 aulas).
 
 ## Rodar localmente
 ```bash

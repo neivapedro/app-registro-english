@@ -269,13 +269,19 @@ async function initCloud(cfg) {
   const app = appM.initializeApp(cfg);
   const auth = authM.getAuth(app);
   const db = fsM.initializeFirestore(app, { localCache: fsM.persistentLocalCache({ tabManager: fsM.persistentMultipleTabManager() }) });
-  let unsub = null;
+  let unsub = null, unsubS = null;
+  const shRef = fsM.doc(db, "shared", "app");
   return {
     auth,
     onAuth: (cb) => authM.onAuthStateChanged(auth, cb),
     signIn: (e, p) => authM.signInWithEmailAndPassword(auth, e, p),
     signUp: (e, p) => authM.createUserWithEmailAndPassword(auth, e, p),
-    signOut: () => { if (unsub) unsub(); return authM.signOut(auth); },
+    signOut: () => { if (unsub) unsub(); if (unsubS) unsubS(); unsub = unsubS = null; return authM.signOut(auth); },
+    saveShared: (data) => fsM.setDoc(shRef, JSON.parse(JSON.stringify(data))),
+    watchShared: (cb, onErr) => {
+      if (unsubS) unsubS();
+      unsubS = fsM.onSnapshot(shRef, (snap) => { if (!snap.metadata.hasPendingWrites) cb(snap.exists() ? snap.data() : null); }, (e) => { unsubS = null; onErr(e); });
+    },
     reset: (e) => authM.sendPasswordResetEmail(auth, e),
     save: (uid, name, st) => fsM.setDoc(fsM.doc(db, "users", uid), { name, state: st }),
     watch: (uid, cb) => {
@@ -313,6 +319,9 @@ function applyRow(s, row, val) {
     if (m.done && !m.lessons.every(lessonDone)) m.done = null;
   } else if (kind === "daily") {
     ensureDay(viewDate).checks[row.dataset.id] = val;
+  } else if (kind === "shstep") {
+    const v = shVid(s, shOpen), d = todayStr();
+    v.steps ||= {}; v.steps[d] ||= {}; v.steps[d][row.dataset.id] = val;
   } else if (kind === "quiz") {
     const m = ensureMod(s.cur.module);
     m.quiz = val ? (m.quiz || today) : null;
@@ -352,10 +361,49 @@ function advance(force = false) {
 function act(name, el) {
   const id = el.dataset.id, i = Number(el.dataset.i);
   switch (name) {
-    case "tab": view = id; reading = ""; settingsSub = ""; if (id === "today") viewDate = todayStr(); render(); window.scrollTo(0, 0); break;
+    case "tab": view = id; reading = ""; settingsSub = ""; shOpen = ""; ytEdit = ""; if (id === "today") viewDate = todayStr(); render(); window.scrollTo(0, 0); break;
     case "mtab": methodTab = id; render(); break;
     case "read": reading = id; render(); window.scrollTo(0, 0); break;
-    case "sub": settingsSub = id; render(); window.scrollTo(0, 0); break;
+    case "sub": settingsSub = id; ytEdit = ""; render(); window.scrollTo(0, 0); break;
+    case "shopen": shOpen = id; render(); window.scrollTo(0, 0); break;
+    case "shclose": shOpen = ""; render(); window.scrollTo(0, 0); break;
+    case "shmanage": view = "settings"; settingsSub = "videos"; shOpen = ""; render(); window.scrollTo(0, 0); break;
+    case "shadj": shAdj = !shAdj; render(); break;
+    case "shadd": update((s) => { const sh = (s.shadow ||= {}); sh.days ||= {}; const d = todayStr(); sh.days[d] = Math.max(0, Number(sh.days[d] || 0) + Number(el.dataset.n) * 60); }); checkShadowBadges(); buzz(8); break;
+    case "shmaster": {
+      let on = false;
+      update((s) => { const v = shVid(s, shOpen); v.mastered = v.mastered ? null : todayStr(); on = !!v.mastered; });
+      if (on) { burst(["#fbbf24", "#f97316", "#ec4899", "#ffffff"]); toast("🏆 Vídeo dominado! Escolha o próximo."); }
+      checkShadowBadges(); break;
+    }
+    case "ytadd": addVideos(); break;
+    case "ytmove": setShared((sh) => { const k = sh.videos.findIndex((v) => v.id === id), j = k + Number(el.dataset.n); if (k >= 0 && j >= 0 && j < sh.videos.length) { const [v] = sh.videos.splice(k, 1); sh.videos.splice(j, 0, v); } }); break;
+    case "ytedit": ytEdit = id; ytDelArm = false; render(); break;
+    case "ytclose": ytEdit = ""; render(); break;
+    case "ytsave": {
+      const t = (document.getElementById("ye-title") || {}).value, l = (document.getElementById("ye-level") || {}).value;
+      const vid = ytEdit; ytEdit = "";
+      setShared((sh) => { const v = sh.videos.find((x) => x.id === vid); if (v) { v.title = String(t || "").trim(); v.level = l || ""; } });
+      toast("Vídeo atualizado ✅"); break;
+    }
+    case "ytdel":
+      if (!ytDelArm) { ytDelArm = true; el.textContent = "Toque de novo para remover"; el.classList.add("armed"); break; }
+      { const vid = ytEdit; ytEdit = ""; ytDelArm = false; setShared((sh) => { sh.videos = sh.videos.filter((x) => x.id !== vid); }); toast("Vídeo removido"); }
+      break;
+    case "drivesetup": view = "settings"; settingsSub = "drive"; render(); window.scrollTo(0, 0); break;
+    case "drivesave": saveDrive(); break;
+    case "pscan": driveTried = ""; scanDrive(); break;
+    case "fopen": openFolders.has(id) ? openFolders.delete(id) : openFolders.add(id); render(); break;
+    case "pfolder": case "ptrack": { const f = playables().find((x) => x.id === id); if (f) playList(queueOf([f]), name === "ptrack" ? i : 0, "folder"); break; }
+    case "pmine": { const mine = myPlaylist(); if (mine.length) playList(queueOf(mine), 0, "mine"); break; }
+    case "ptoggleadd": update((s) => { const L = (s.playlist ||= []); const k = L.indexOf(id); if (k >= 0) L.splice(k, 1); else L.push(id); }); buzz(8); break;
+    case "pdropold": { const mine = myPlaylist(); if (mine.length) { const old = mine[0].id; update((s) => { s.playlist = (s.playlist || []).filter((x) => x !== old); }); toast("Aula mais antiga tirada da playlist"); } break; }
+    case "ptoggle": if (audioEl.paused) { const p = audioEl.play(); if (p && p.catch) p.catch(() => {}); } else audioEl.pause(); break;
+    case "pprev": prevTrack(); break;
+    case "pnext": nextTrack(false); break;
+    case "pback": audioEl.currentTime = Math.max(0, audioEl.currentTime - 5); break;
+    case "pfwd": audioEl.currentTime = Math.min(audioEl.duration || 0, audioEl.currentTime + 5); break;
+    case "pstop": stopAudio(); break;
     case "peek": peek = peek === id ? "" : id; render(); break;
     case "tip": showTip = !showTip; render(); break;
     case "tipok": try { localStorage.setItem(TIP_KEY, "1"); } catch {} showTip = false; render(); break;
@@ -462,6 +510,7 @@ function exportData() {
 async function logout() {
   if (session.mode === "cloud") await cloud.signOut();
   else { localStorage.removeItem(LS + "last"); }
+  stopAudio(); shOpen = ""; closeDock(); driveTree = null; driveTried = ""; try { driveTree = JSON.parse(localStorage.getItem(TREE_LS)) || null; } catch {}
   session = null; S = null; view = "today"; reading = ""; settingsSub = ""; celebrate = null; badgeOpen = ""; lastView = "";
   if (cloud) renderLogin(); else renderProfiles();
 }
@@ -759,7 +808,7 @@ const P = {
   checkc: '<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16 9.7"/>',
 };
 const ic = (name, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || ""}</svg>`;
-const ICON = { today: ic("today"), progress: ic("progress"), method: ic("method"), history: ic("history"), settings: ic("settings") };
+const ICON = { today: ic("today"), playlist: ic("playlist"), shadow: ic("mic"), progress: ic("progress"), method: ic("method"), history: ic("history"), settings: ic("settings") };
 
 // Cor de texto de cada fase (contraste AA sobre branco) e a versão clara para o modo escuro.
 const PH = {
@@ -1458,6 +1507,8 @@ function countsView() {
 
 function renderSettings() {
   if (settingsSub === "counts") return countsView();
+  if (settingsSub === "videos") return videosView();
+  if (settingsSub === "drive") return driveView();
   const st = stageOf(S.cur.module);
   const opts = [];
   for (let n = 1; n <= C.LAST_MODULE; n++) if (hasLessons(n)) opts.push(`<option value="${n}" ${n === S.cur.module ? "selected" : ""}>${stageOf(n).name} — Módulo ${n} (${lessonsOf(n).length} aulas)</option>`);
@@ -1485,6 +1536,13 @@ function renderSettings() {
     </button>
   </div>
   <p class="foot">Use “Módulo atual” se precisar corrigir onde você está. Nada do que foi registrado é apagado.</p>
+
+  <p class="glabel">Treinos extras</p>
+  <div class="card group">
+    <button class="setrow" data-act="sub" data-id="videos">${emo("🎬")}<span class="txt"><b>Vídeos de shadowing</b><small>${SH.videos.length} ${SH.videos.length === 1 ? "vídeo" : "vídeos"} · adicione links do YouTube</small></span>${ic("right", "go")}</button>
+    <button class="setrow" data-act="sub" data-id="drive">${emo("🎵")}<span class="txt"><b>Playlist (Google Drive)</b><small>${driveReady() ? "Configurada ✅" : "Ainda não configurada"}</small></span>${ic("right", "go")}</button>
+  </div>
+  <p class="foot">Os vídeos e a pasta da Playlist são os mesmos para você e a Karoline. O progresso é de cada um.</p>
 
   <p class="glabel">Dados</p>
   <div class="card group">
@@ -1561,8 +1619,10 @@ function gateSheet() {
 }
 
 function shell(inner, enter) {
-  const tabs = [["today", "Hoje"], ["progress", "Progresso"], ["method", "Método"], ["history", "Histórico"], ["settings", "Ajustes"]];
-  return `<main class="v-${view} ${enter ? "enter" : ""}">${inner}</main>
+  const tabs = [["today", "Hoje"], ["playlist", "Playlist"], ["shadow", "Shadowing"], ["progress", "Progresso"], ["method", "Método"], ["history", "Histórico"], ["settings", "Ajustes"]];
+  const docked = view === "shadow" && shOpen && SH.videos.some((v) => v.id === shOpen);
+  return `<main class="v-${view} ${enter ? "enter" : ""} ${Q.i >= 0 ? "hasmini" : ""} ${docked ? "docked" : ""}">${inner}</main>
+  ${miniPlayer()}
   <nav><div>${tabs.map(([id, lb]) => `<button class="${view === id ? "on" : ""}" data-act="tab" data-id="${id}" ${view === id ? 'aria-current="page"' : ""}><span class="pill">${ICON[id]}</span><span>${lb}</span></button>`).join("")}</div></nav>
   ${gate ? gateSheet() : ""}
   ${celebrate ? celebrateView() : ""}`;
@@ -1578,8 +1638,8 @@ function countUp(el) {
 function render() {
   if (!session || !S) return;
   G = game();
-  const fn = { today: renderToday, progress: renderProgress, method: renderMethod, history: renderHistory, settings: renderSettings }[view];
-  const key = view + reading + settingsSub;
+  const fn = { today: renderToday, playlist: renderPlaylist, shadow: renderShadow, progress: renderProgress, method: renderMethod, history: renderHistory, settings: renderSettings }[view] || renderToday;
+  const key = view + reading + settingsSub + shOpen;
   const enter = key !== lastView; lastView = key;
   const keep = window.scrollY;
   const kept = [...document.querySelectorAll(".sheet textarea, .sheet input")].map((e) => e.value);
@@ -1587,6 +1647,7 @@ function render() {
   $app.innerHTML = shell(fn(), enter);
   [...document.querySelectorAll(".sheet textarea, .sheet input")].forEach((e, i) => { if (kept[i] != null) e.value = kept[i]; });
   window.scrollTo(0, keep);
+  syncDock(); updateMini(); refreshShadowClock();
   // anima anéis e barras do valor anterior até o novo
   requestAnimationFrame(() => requestAnimationFrame(() => {
     $app.querySelectorAll("[data-to]").forEach((e) => { e.style.strokeDashoffset = e.dataset.to; });
@@ -1602,7 +1663,9 @@ function startSession(sess, state) {
   S = state || newState();
   S.days ||= {}; S.mods ||= {}; S.cur ||= { module: 1 };
   normalizeState();
-  view = "today"; viewDate = todayStr(); editing = null; celebrate = null; badgeOpen = ""; gate = null; timerAdj = false;
+  view = "today"; viewDate = todayStr(); editing = null; celebrate = null; badgeOpen = ""; gate = null; timerAdj = false; shOpen = ""; ytEdit = "";
+  if (sess.mode === "local") initSharedLocal();
+  resetShadowSeen();
   timerKind = S.timer ? S.timer.kind : stageOf(S.cur.module).n >= 3 ? "marA" : "aula";
   resetRewards();
   if (session.mode === "local") localStore.save(session.id, S);
@@ -1659,12 +1722,14 @@ let pendingUser = null;
 async function afterAuth(user) {
   if (!user) { session = null; S = null; renderLogin(); return; }
   pendingUser = user;
+  SH = loadSharedLocal() || SH_DEFAULT();
+  cloud.watchShared(onSharedSnap, onSharedErr);
   let first = true;
   cloud.watch(user.uid, (data) => {
     if (!data) { if (first) { first = false; renderLogin("", true); } return; }
     const editingField = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
     if (first) { first = false; startSession({ mode: "cloud", id: user.uid, name: data.name }, data.state); }
-    else if (!editingField && !drag && !editing) { S = data.state; S.days ||= {}; S.mods ||= {}; normalizeState(); resetRewards(); render(); }
+    else if (!editingField && !drag && !editing) { S = data.state; S.days ||= {}; S.mods ||= {}; normalizeState(); resetRewards(); resetShadowSeen(); render(); }
   });
 }
 
@@ -1783,7 +1848,7 @@ document.addEventListener("click", (e) => {
   const p = e.target.closest("[data-profile]");
   if (p) { const name = C.PROFILES[Number(p.dataset.profile)]; const id = name.split(" ")[0].toLowerCase(); localStorage.setItem(LS + "last", id); startSession({ mode: "local", id, name }, localStore.load(id)); return; }
   const pn = e.target.closest("[data-pickname]");
-  if (pn) { const name = C.PROFILES[Number(pn.dataset.pickname)]; session = { mode: "cloud", id: pendingUser.uid, name }; S = newState(); resetRewards(); persist(); render(); return; }
+  if (pn) { const name = C.PROFILES[Number(pn.dataset.pickname)]; session = { mode: "cloud", id: pendingUser.uid, name }; S = newState(); resetRewards(); resetShadowSeen(); persist(); render(); return; }
   if (e.target.closest("[data-reset]")) {
     const em = document.querySelector("#login [name=email]").value.trim();
     if (!em) { renderLogin("Digite seu e-mail e toque em “Esqueci a senha”."); return; }
@@ -1827,13 +1892,683 @@ document.addEventListener("change", (e) => {
         const data = JSON.parse(t);
         if (!data.state || !data.state.days) throw new Error("arquivo inválido");
         if (!confirm("Substituir TODOS os seus registros atuais pelo backup?")) return;
-        S = data.state; persist(); resetRewards(); render(); toast("Backup importado ✅");
+        S = data.state; persist(); resetRewards(); resetShadowSeen(); render(); toast("Backup importado ✅");
       } catch { toast("Arquivo de backup inválido."); }
     });
   } else {
     update((s) => { ensureDay(viewDate).vals[f] = Math.max(0, Math.floor(Number(el.value) || 0)); });
   }
 });
+
+/* ───────────────────────── dados compartilhados (os dois perfis) ─────────────────────────
+   Vídeos de shadowing e configuração da Playlist ficam num documento comum:
+   na nuvem em shared/app (Firestore); no modo local em vergara5:shared. */
+const SHARED_LS = LS + "shared", SHARED_PENDING = LS + "sharedPending";
+const SH_DEFAULT = () => ({
+  videos: [
+    { id: "ZS4TmqRH4kU", start: 0, title: "Improve English Fluency with Real Life English Sentences | B2 English Shadowing Practice", ch: "English Fluency Teacher", level: "B2", by: "", at: "2026-12-10" },
+    { id: "nw6e6jgfPi8", start: 0, title: "Improve English Listening with Shadowing Practice | Repeat After Me Twice", ch: "English Fluency Teacher", level: "", by: "", at: "2026-12-10" },
+  ],
+  drive: {},
+});
+let SH = SH_DEFAULT();
+let sharedErr = "";        // erro de permissão na nuvem (regras do Firestore ainda não atualizadas)
+function cleanShared(x) { const o = x && typeof x === "object" ? x : SH_DEFAULT(); o.videos = Array.isArray(o.videos) ? o.videos.filter((v) => v && v.id) : []; o.drive = o.drive && typeof o.drive === "object" ? o.drive : {}; return o; }
+function loadSharedLocal() { try { const j = JSON.parse(localStorage.getItem(SHARED_LS)); return j ? cleanShared(j) : null; } catch { return null; } }
+function initSharedLocal() { SH = loadSharedLocal() || SH_DEFAULT(); }
+function mergeShared(base, extra) {
+  const out = cleanShared(JSON.parse(JSON.stringify(base)));
+  const ids = new Set(out.videos.map((v) => v.id));
+  for (const v of (extra.videos || [])) if (!ids.has(v.id)) out.videos.push(v);
+  for (const [k, v] of Object.entries(extra.drive || {})) if (v && !out.drive[k]) out.drive[k] = v;
+  return out;
+}
+function setShared(fn) {
+  const next = cleanShared(JSON.parse(JSON.stringify(SH)));
+  fn(next);
+  SH = cleanShared(next);
+  render();
+  if (!session || session.mode === "local" || !cloud) { localStorage.setItem(SHARED_LS, JSON.stringify(SH)); return; }
+  cloud.saveShared(SH).then(() => { if (sharedErr) { sharedErr = ""; render(); } }, (e) => {
+    sharedErr = (e && e.code) || "erro";
+    localStorage.setItem(SHARED_LS, JSON.stringify(SH)); localStorage.setItem(SHARED_PENDING, "1");
+    render();
+  });
+}
+function onSharedSnap(data) {
+  sharedErr = "";
+  let next = data ? cleanShared(data) : SH_DEFAULT();
+  if (localStorage.getItem(SHARED_PENDING)) {   // o que foi salvo só neste aparelho enquanto as regras não deixavam
+    const local = loadSharedLocal();
+    localStorage.removeItem(SHARED_PENDING);
+    if (local) { next = mergeShared(next, local); cloud.saveShared(next).catch(() => {}); }
+  }
+  SH = next;
+  const typing = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+  if (S && !typing) render();
+}
+function onSharedErr(e) {
+  sharedErr = (e && e.code) || "erro";
+  SH = loadSharedLocal() || SH;
+  if (S) render();
+}
+function sharedBanner() {
+  if (!sharedErr) return "";
+  return `<p class="band warn">${emo("⚠️", "xs")}<span>${sharedErr === "permission-denied"
+    ? "A nuvem ainda não aceita a biblioteca compartilhada: falta atualizar as regras do Firestore (passo a passo que te mandei). Enquanto isso, o que você adiciona fica salvo só neste aparelho e é enviado sozinho quando as regras forem atualizadas."
+    : "Não foi possível sincronizar a biblioteca compartilhada agora. O que você adiciona fica salvo neste aparelho."}</span></p>`;
+}
+
+/* ───────────────────────── Shadowing (YouTube) ───────────────────────── */
+function ytParse(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  if (/^[\w-]{11}$/.test(s)) return { id: s, start: 0 };
+  let u; try { u = new URL(/^https?:\/\//i.test(s) ? s : "https://" + s); } catch { return null; }
+  const h = u.hostname.toLowerCase().replace(/^(www|m|music)\./, "");
+  let id = "";
+  if (h === "youtu.be") id = u.pathname.slice(1).split("/")[0];
+  else if (h === "youtube.com" || h === "youtube-nocookie.com") id = u.searchParams.get("v") || (u.pathname.match(/^\/(?:shorts|embed|live|v)\/([\w-]{11})/) || [])[1] || "";
+  if (!/^[\w-]{11}$/.test(id)) return null;
+  const t = u.searchParams.get("t") || u.searchParams.get("start") || "";
+  const m = String(t).match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+  const start = m ? (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0) : 0;
+  return { id, start };
+}
+const ytThumb = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+const ytWatch = (v) => `https://www.youtube.com/watch?v=${v.id}${v.start ? `&t=${v.start}s` : ""}`;
+async function ytInfo(id) {
+  const url = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
+  for (const ep of [`https://www.youtube.com/oembed?format=json&url=${url}`, `https://noembed.com/embed?url=${url}`]) {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+      const r = await fetch(ep, { signal: ctl.signal }); clearTimeout(t);
+      if (!r.ok) continue;
+      const j = await r.json();
+      if (j && j.title) return { title: String(j.title), ch: String(j.author_name || "") };
+    } catch {}
+  }
+  return null;
+}
+
+function addVideos() {
+  const box = document.getElementById("yt-links"), tEl = document.getElementById("yt-title"), lEl = document.getElementById("yt-level");
+  const lines = (box ? box.value : "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  if (!lines.length) { toast("Cole pelo menos um link do YouTube."); return; }
+  const have = new Set(SH.videos.map((v) => v.id));
+  const add = [], bad = [], dup = [];
+  for (const l of lines) {
+    const p = ytParse(l);
+    if (!p) { bad.push(l); continue; }
+    if (have.has(p.id) || add.some((a) => a.id === p.id)) { dup.push(p.id); continue; }
+    add.push(p);
+  }
+  const title = tEl ? tEl.value.trim() : "", level = lEl ? lEl.value : "";
+  if (add.length) {
+    setShared((sh) => { for (const p of add) sh.videos.unshift({ id: p.id, start: p.start, title: add.length === 1 ? title : "", ch: "", level, by: firstName(session.name), at: todayStr() }); });
+    if (box) box.value = ""; if (tEl) tEl.value = "";
+    for (const p of add) ytInfo(p.id).then((info) => {
+      if (!info) return;
+      const cur = SH.videos.find((v) => v.id === p.id);
+      if (cur && (!cur.title || !cur.ch)) setShared((sh) => { const v = sh.videos.find((x) => x.id === p.id); if (v) { if (!v.title) v.title = info.title; if (!v.ch) v.ch = info.ch; } });
+    });
+  }
+  const msg = [];
+  if (add.length) msg.push(`${add.length} ${add.length === 1 ? "vídeo adicionado" : "vídeos adicionados"} ✅`);
+  if (dup.length) msg.push(`${dup.length} já ${dup.length === 1 ? "estava" : "estavam"} na lista`);
+  if (bad.length) msg.push(`${bad.length} ${bad.length === 1 ? "link inválido" : "links inválidos"}`);
+  toast(msg.join(" · "));
+}
+
+// progresso de cada pessoa (S.shadow): { days: {data: segundos}, videos: {id: {secs, days:{data:1}, mastered, steps:{data:{in,sh,out}}}} }
+const SH_GOAL = 15;   // minutos por dia (10–15 min rendem mais que uma sessão longa)
+function shStats() {
+  const sh = S.shadow || {}, days = sh.days || {}, vids = sh.videos || {};
+  const on = new Set(Object.keys(days).filter((d) => days[d] >= 60));
+  let d = todayStr(); if (!on.has(d)) d = addDays(d, -1);
+  let streak = 0; while (on.has(d)) { streak++; d = addDays(d, -1); }
+  const total = Object.values(days).reduce((a, b) => a + Number(b || 0), 0);
+  return {
+    on, streak, best: runsOf(on), total, today: Number(days[todayStr()] || 0), daysCount: on.size,
+    goalDays: Object.values(days).filter((s) => s >= SH_GOAL * 60).length,
+    mastered: Object.values(vids).filter((v) => v && v.mastered).length,
+  };
+}
+const SH_BADGES = [
+  { id: "sh1", e: "🎙️", name: "Primeiro treino", desc: "Treine shadowing por pelo menos 1 minuto", tier: 1, v: (s) => s.daysCount, t: 1 },
+  { id: "shgoal", e: "🎯", name: "Meta do dia", desc: `Faça ${SH_GOAL} minutos num dia`, tier: 1, v: (s) => s.goalDays, t: 1 },
+  { id: "shs3", e: "🔥", name: "Embalado", desc: "3 dias seguidos de shadowing", tier: 1, v: (s) => s.best, t: 3 },
+  { id: "shs7", e: "🗓️", name: "Semana de sombra", desc: "7 dias seguidos de shadowing", tier: 2, v: (s) => s.best, t: 7 },
+  { id: "shs30", e: "🌟", name: "Sombra fiel", desc: "30 dias seguidos de shadowing", tier: 3, v: (s) => s.best, t: 30 },
+  { id: "shh1", e: "⏱️", name: "1 hora", desc: "1 hora de shadowing no total", tier: 1, v: (s) => s.total / 3600, t: 1 },
+  { id: "shh5", e: "⏳", name: "5 horas", desc: "5 horas de shadowing no total", tier: 2, v: (s) => s.total / 3600, t: 5 },
+  { id: "shh20", e: "🏅", name: "20 horas", desc: "20 horas de shadowing no total", tier: 3, v: (s) => s.total / 3600, t: 20 },
+  { id: "shm1", e: "🏆", name: "Primeiro dominado", desc: "Marque 1 vídeo como dominado", tier: 2, v: (s) => s.mastered, t: 1 },
+  { id: "shm5", e: "👑", name: "Cinco dominados", desc: "Marque 5 vídeos como dominados", tier: 4, v: (s) => s.mastered, t: 5 },
+];
+const shBadgeList = (s) => SH_BADGES.map((b) => { const v = b.v(s); return { ...b, v, got: v >= b.t, pct: Math.min(100, (v / b.t) * 100) }; });
+let shSeen = new Set();
+function resetShadowSeen() { shSeen = new Set(shBadgeList(shStats()).filter((b) => b.got).map((b) => b.id)); }
+function checkShadowBadges() {
+  const fresh = shBadgeList(shStats()).filter((b) => b.got && !shSeen.has(b.id));
+  if (!fresh.length) return;
+  fresh.forEach((b) => shSeen.add(b.id));
+  toast(`🏅 Medalha de shadowing: ${fresh.map((b) => `${b.e} ${b.name}`).join(" · ")}`);
+  sparkAt(innerWidth / 2, innerHeight / 3); buzz([15, 30, 15]);
+}
+function shVid(s, id) { const sh = (s.shadow ||= {}); sh.videos ||= {}; return (sh.videos[id] ||= {}); }
+function addShadowSecs(id, sec) {
+  if (!S || !id || sec <= 0) return;
+  const d = todayStr(), sh = (S.shadow ||= {});
+  sh.days ||= {}; sh.days[d] = Number(sh.days[d] || 0) + sec;
+  const v = shVid(S, id); v.secs = Number(v.secs || 0) + sec; v.days ||= {}; v.days[d] = 1;
+  persist(); refreshShadowClock(); checkShadowBadges();
+}
+const fmtDur = (sec) => { if (sec > 0 && sec < 60) return `${Math.round(sec)} s`; const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? pad(m % 60) : ""}` : `${m} min`; };
+
+// player do YouTube: fica fora do #app para não recarregar o vídeo a cada atualização da tela
+let shOpen = "";           // vídeo aberto
+let shAdj = false;         // ajuste manual dos minutos de hoje
+let ytPlayer = null, ytApi = null, ytT0 = 0, ytCountable = true;
+const dock = () => document.getElementById("ytdock");
+function loadYT() {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (ytApi) return ytApi;
+  ytApi = new Promise((res, rej) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { if (typeof prev === "function") prev(); res(window.YT); };
+    const sc = document.createElement("script");
+    sc.src = "https://www.youtube.com/iframe_api"; sc.async = true;
+    sc.onerror = () => { ytApi = null; rej(new Error("yt")); };
+    document.head.appendChild(sc);
+    setTimeout(() => { if (!(window.YT && window.YT.Player)) { ytApi = null; rej(new Error("timeout")); } }, 12000);
+  });
+  return ytApi;
+}
+function flushYT(cap = 120) {
+  if (!ytT0) return;
+  const sec = Math.min(cap, Math.round((Date.now() - ytT0) / 1000));
+  ytT0 = 0;
+  if (sec > 0 && dock() && dock().dataset.vid) addShadowSecs(dock().dataset.vid, sec);
+}
+function onYTState(e) {
+  if (e.data === 1) { if (!ytT0) ytT0 = Date.now(); if (!audioEl.paused) audioEl.pause(); }
+  else flushYT();
+}
+function openDock(v) {
+  const d = dock(); if (!d) return;
+  d.dataset.vid = v.id; d.hidden = false; ytCountable = true;
+  d.innerHTML = `<button class="back" data-act="shclose">${ic("left")}Shadowing</button><div class="ytwrap"><div id="ytp"></div></div>`;
+  const plain = () => {
+    const el = document.getElementById("ytp");
+    if (!el || d.dataset.vid !== v.id) return;
+    el.outerHTML = `<iframe src="https://www.youtube.com/embed/${v.id}?playsinline=1&rel=0${v.start ? `&start=${v.start}` : ""}" title="${esc(v.title || "Vídeo do YouTube")}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>`;
+    ytCountable = false; render();
+  };
+  loadYT().then((YT) => {
+    if (d.dataset.vid !== v.id || !document.getElementById("ytp")) return;
+    try {
+      ytPlayer = new YT.Player("ytp", { videoId: v.id, playerVars: { playsinline: 1, rel: 0, start: v.start || 0 }, events: { onStateChange: onYTState } });
+    } catch { plain(); }
+  }).catch(plain);
+}
+function closeDock() {
+  const d = dock(); if (!d || !d.dataset.vid) return;
+  flushYT();
+  try { if (ytPlayer && ytPlayer.destroy) ytPlayer.destroy(); } catch {}
+  ytPlayer = null; d.innerHTML = ""; d.hidden = true; delete d.dataset.vid;
+}
+function syncDock() {
+  const want = view === "shadow" && shOpen ? SH.videos.find((v) => v.id === shOpen) : null;
+  if (view === "shadow" && shOpen && !want) shOpen = "";   // o vídeo foi removido da biblioteca
+  const d = dock(); if (!d) return;
+  if (!want) { closeDock(); return; }
+  if (d.dataset.vid !== want.id) { closeDock(); openDock(want); }
+}
+function refreshShadowClock() {
+  const el = document.querySelector("[data-shclock]");
+  if (!el || !S) return;
+  const v = (((S.shadow || {}).videos || {})[shOpen]) || {};
+  const live = ytT0 ? Math.min(120, Math.round((Date.now() - ytT0) / 1000)) : 0;
+  const today = Number(((S.shadow || {}).days || {})[todayStr()] || 0) + live;
+  el.textContent = `${fmtClock(today * 1000)} hoje · ${fmtDur(Number(v.secs || 0) + live)} neste vídeo`;
+}
+setInterval(() => {
+  if (ytT0 && Date.now() - ytT0 >= 30000) { flushYT(); if (ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) ytT0 = Date.now(); }
+  refreshShadowClock();
+}, 1000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) { flushYT(); } else if (ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1 && !ytT0) ytT0 = Date.now(); });
+
+const SH_STEPS = [["in", "👂", "Input", "Ouvir e entender o trecho (com legenda em inglês)"], ["sh", "🗣️", "Shadowing", "Falar junto, imitando ritmo, entonação e pausas"], ["out", "💬", "Output", "Falar sozinho: frases suas com as expressões do vídeo"]];
+
+function shadowPlayerView(v) {
+  const p = (((S.shadow || {}).videos || {})[v.id]) || {};
+  const st = ((p.steps || {})[todayStr()]) || {};
+  const nDays = Object.keys(p.days || {}).length;
+  return `
+  <div class="shinfo">
+    <h1 class="shtitle">${esc(v.title || "Vídeo do YouTube")}</h1>
+    <p class="sub">${[v.ch, v.level ? `Nível ${v.level}` : ""].filter(Boolean).map(esc).join(" · ")}</p>
+    <p class="shclock">⏱️ <span data-shclock>—</span></p>
+    ${ytCountable ? "" : `<p class="band">${emo("ℹ️", "xs")}<span>Não deu para contar o tempo automaticamente neste vídeo. Ajuste os minutos de hoje na aba Shadowing.</span></p>`}
+    <a class="textbtn ytlink" href="${ytWatch(v)}" target="_blank" rel="noopener">${ic("right")}Abrir no app do YouTube</a>
+  </div>
+  <section class="card">
+    <div class="cardhead"><span class="cardemo">🪜</span><div><h3>Treino de hoje</h3><p class="sub">Input → Shadowing → Output</p></div><span class="count ${SH_STEPS.every(([k]) => st[k]) ? "ok" : ""}">${SH_STEPS.filter(([k]) => st[k]).length}/3</span></div>
+    <div class="group">${SH_STEPS.map(([k, e, t, h]) => row({ k: "shstep", id: k, done: !!st[k], title: t, lead: emo(e), hint: esc(h) })).join("")}</div>
+  </section>
+  <section class="card">
+    <div class="cardhead"><span class="cardemo">📈</span><div><h3>Seu progresso neste vídeo</h3><p class="sub">${nDays ? `Treinado em ${nDays} ${nDays === 1 ? "dia" : "dias"} · ${fmtDur(Number(p.secs || 0))}` : "Primeiro treino com este vídeo"}</p></div></div>
+    <p class="sub">Fique no mesmo vídeo por alguns dias. Quando conseguir acompanhar o trecho todo com naturalidade, marque como dominado.</p>
+    <button class="${p.mastered ? "secondary" : "primary"}" data-act="shmaster">${p.mastered ? `✅ Dominado em ${br(p.mastered)} · desmarcar` : "🏆 Marcar como dominado"}</button>
+  </section>`;
+}
+
+function renderShadow() {
+  const v = shOpen && SH.videos.find((x) => x.id === shOpen);
+  if (v) return shadowPlayerView(v);
+  const s = shStats();
+  const bl = shBadgeList(s), got = bl.filter((b) => b.got).length;
+  const t = todayStr(), ws = weekStart(t);
+  const week = Array.from({ length: 7 }, (_, k) => { const d = addDays(ws, k), on = s.on.has(d), fut = d > t; return `<span class="wd ${on ? "on" : ""} ${d === t ? "today" : ""} ${fut ? "fut" : ""}"><i>${on ? "🎙️" : fut ? "" : "·"}</i><small>${"DSTQQSS"[k]}</small></span>`; }).join("");
+  const prog = (S.shadow || {}).videos || {};
+  const vids = SH.videos.map((x) => {
+    const p = prog[x.id] || {}, nd = Object.keys(p.days || {}).length;
+    return `<button class="vcard ${p.mastered ? "mastered" : ""}" data-act="shopen" data-id="${esc(x.id)}">
+      <span class="vthumb"><img src="${ytThumb(x.id)}" alt="" loading="lazy" referrerpolicy="no-referrer"><i class="play">▶</i>${p.mastered ? `<em class="vbadge">✅ Dominado</em>` : nd ? `<em class="vbadge">🗓️ ${nd} ${nd === 1 ? "dia" : "dias"}</em>` : `<em class="vbadge new">Novo</em>`}</span>
+      <span class="vtxt"><b>${esc(x.title || "Vídeo do YouTube")}</b><small>${[x.level ? `Nível ${x.level}` : "", p.secs ? `⏱️ ${fmtDur(p.secs)}` : "", x.ch].filter(Boolean).map(esc).join(" · ")}</small></span>
+    </button>`;
+  }).join("");
+  return `
+  ${top("Shadowing", "Ouça, imite, fale")}
+  ${sharedBanner()}
+  <section class="shhero">
+    <div class="shstats">
+      <div><b>${s.streak}</b><small>🔥 dias seguidos</small></div>
+      <div><b>${Math.floor(s.today / 60)}<em>/${SH_GOAL}</em></b><small>⏱️ min hoje</small></div>
+      <div><b>${fmtNum(s.total / 3600)}h</b><small>⏳ no total</small></div>
+      <div><b>${s.mastered}</b><small>🏆 dominados</small></div>
+    </div>
+    ${bar((s.today / (SH_GOAL * 60)) * 100, s.today >= SH_GOAL * 60 ? "ok light" : "light", "shtoday")}
+    <div class="week">${week}</div>
+    <p class="shadj"><button class="textbtn" data-act="shadj">${shAdj ? "Fechar ajuste" : "Ajustar minutos de hoje"}</button></p>
+    ${shAdj ? `<div class="marline"><span class="ml">Minutos de hoje</span><div class="stepper sm">
+      <button class="stp" data-act="shadd" data-n="-5" aria-label="Menos 5 minutos" ${s.today <= 0 ? "disabled" : ""}>${ic("minus")}</button>
+      <input type="number" value="${Math.floor(s.today / 60)}" readonly aria-label="Minutos de shadowing hoje">
+      <button class="stp" data-act="shadd" data-n="5" aria-label="Mais 5 minutos">${ic("plus")}</button></div></div>` : ""}
+  </section>
+  <details class="card howto">
+    <summary><span class="cardemo">🧭</span><span><b>Como treinar</b><small>3 etapas e 5 regras</small></span>${ic("chev")}</summary>
+    <ol class="steplist">
+      <li><b>👂 Input:</b> ouça o trecho e entenda o que está sendo dito (legenda em inglês ajuda).</li>
+      <li><b>🗣️ Shadowing:</b> fale junto, com um pequeno atraso, imitando pronúncia, entonação, ritmo e pausas. Siga em frente mesmo errando.</li>
+      <li><b>💬 Output:</b> sem o áudio, crie frases suas com as expressões do vídeo.</li>
+    </ol>
+    <ul class="tiplist">
+      <li>${emo("✂️", "sm")}<span>Trechos curtos: de 30 segundos a 1 minuto. Use a barra do vídeo para voltar.</span></li>
+      <li>${emo("📅", "sm")}<span>Fique no mesmo vídeo por alguns dias.</span></li>
+      <li>${emo("🧠", "sm")}<span>Não repita sem entender: compreenda antes de imitar.</span></li>
+      <li>${emo("🎭", "sm")}<span>Imite, não só repita: ligações, reduções e a "música" da frase.</span></li>
+      <li>${emo("⏱️", "sm")}<span>10 a 15 minutos por dia rendem mais que uma sessão longa por semana. Se estiver rápido, diminua a velocidade na engrenagem do player.</span></li>
+    </ul>
+  </details>
+  <h2 class="sect">🎬 Vídeos <small>${SH.videos.length}</small><button class="textbtn sectbtn" data-act="shmanage">${ic("plus")}Adicionar</button></h2>
+  ${SH.videos.length ? `<div class="vgrid">${vids}</div>` : `<section class="card empty"><span class="bigemo">🎬</span><p>Nenhum vídeo ainda.<br>Adicione links do YouTube em Ajustes.</p><button class="primary" data-act="shmanage">Adicionar vídeos</button></section>`}
+  <h2 class="sect">🏅 Medalhas do shadowing <small>${got} de ${bl.length}</small></h2>
+  <section class="card medals"><div class="mgrid">${bl.map((b) => `<div class="mcell ${b.got ? "got" : ""}" title="${esc(b.desc)}">${medal(b)}<b>${esc(b.name)}</b>${b.got ? `<small>${TIER[b.tier]}</small>` : `<span class="mprog"><i style="width:${b.pct}%"></i></span>`}<small class="mdesc">${esc(b.desc)}</small></div>`).join("")}</div></section>`;
+}
+
+let ytEdit = "";   // vídeo em edição (folha)
+let ytDelArm = false;
+function videosView() {
+  const lv = ["A1", "A2", "B1", "B2", "C1", "C2"];
+  return `<div class="reader">
+    <button class="back" data-act="sub" data-id="">${ic("left")}Ajustes</button>
+    <h1 class="rtitle">🎬 Vídeos de shadowing</h1>
+    <p class="sub">Cole links do YouTube (pode ser vários, um por linha). Eles aparecem na aba Shadowing na hora, para você e a Karoline.</p>
+    ${sharedBanner()}
+    <section class="card form">
+      <label class="notelabel">Links do YouTube<textarea id="yt-links" rows="3" placeholder="https://www.youtube.com/watch?v=…&#10;https://youtu.be/…"></textarea></label>
+      <label class="notelabel">Título (opcional, para 1 link)<input id="yt-title" type="text" placeholder="Se deixar vazio, o app busca o título do vídeo"></label>
+      <label class="notelabel">Nível (opcional)<select id="yt-level"><option value="">—</option>${lv.map((x) => `<option>${x}</option>`).join("")}</select></label>
+      <button class="primary" data-act="ytadd">${ic("plus")}Adicionar</button>
+    </section>
+    <h2 class="sect">Na biblioteca <small>${SH.videos.length}</small></h2>
+    ${SH.videos.length ? `<div class="card group navlist">${SH.videos.map((v, k) => `<div class="setrow vrow">
+      <img class="vmini" src="${ytThumb(v.id)}" alt="" loading="lazy" referrerpolicy="no-referrer">
+      <span class="txt"><b>${esc(v.title || "Vídeo do YouTube")}</b><small>${[v.level ? `Nível ${v.level}` : "", v.by ? `por ${v.by}` : "", v.at ? br(v.at) : ""].filter(Boolean).map(esc).join(" · ")}</small></span>
+      <span class="vacts">
+        <button class="iconbtn" data-act="ytmove" data-id="${esc(v.id)}" data-n="-1" aria-label="Subir" ${k === 0 ? "disabled" : ""}>${ic("chev", "up")}</button>
+        <button class="iconbtn" data-act="ytmove" data-id="${esc(v.id)}" data-n="1" aria-label="Descer" ${k === SH.videos.length - 1 ? "disabled" : ""}>${ic("chev")}</button>
+        <button class="iconbtn" data-act="ytedit" data-id="${esc(v.id)}" aria-label="Editar">${ic("edit")}</button>
+      </span></div>`).join("")}</div>` : `<section class="card empty"><p>Nenhum vídeo na biblioteca.</p></section>`}
+    ${ytEdit ? ytEditSheet() : ""}
+  </div>`;
+}
+function ytEditSheet() {
+  const v = SH.videos.find((x) => x.id === ytEdit); if (!v) return "";
+  const lv = ["A1", "A2", "B1", "B2", "C1", "C2"];
+  return `<div class="sheetbg" data-act="ytclose"></div>
+  <div class="sheet" role="dialog" aria-label="Editar vídeo">
+    <div class="grab"></div>
+    <h3>✏️ Editar vídeo</h3>
+    <label class="notelabel">Título<input id="ye-title" type="text" value="${esc(v.title)}"></label>
+    <label class="notelabel">Nível<select id="ye-level"><option value="">—</option>${lv.map((x) => `<option ${v.level === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+    <button class="primary" data-act="ytsave">Salvar</button>
+    <button class="secondary danger" data-act="ytdel">Remover da biblioteca</button>
+    <button class="secondary" data-act="ytclose">Cancelar</button>
+  </div>`;
+}
+
+/* ───────────────────────── Playlist (áudios no Google Drive) ─────────────────────────
+   A pasta fica compartilhada como "qualquer pessoa com o link" e o app lê com uma chave
+   de API do Google (grátis, sem cartão). Os áudios tocam direto do Drive. */
+const audioEl = new Audio();
+audioEl.preload = "auto";
+const TREE_LS = LS + "drivetree", DURS_LS = LS + "durs";
+let driveTree = null;      // { folder, at, root }
+let driveScan = null;      // { done, total } enquanto lê o Drive
+let driveErr = "";
+let driveTried = "";       // pasta já atualizada nesta sessão
+let openGroups = new Set(), openFolders = new Set();
+let Q = { list: [], i: -1, kind: "", errs: 0 };
+let durs = {};
+try { driveTree = JSON.parse(localStorage.getItem(TREE_LS)) || null; } catch {}
+try { durs = JSON.parse(localStorage.getItem(DURS_LS)) || {}; } catch {}
+
+function driveFolderId(raw) {
+  const s = String(raw || "").trim();
+  const m = s.match(/\/folders\/([\w-]{10,})/) || s.match(/[?&]id=([\w-]{10,})/);
+  if (m) return m[1];
+  return /^[\w-]{10,}$/.test(s) ? s : "";
+}
+const driveReady = () => !!(SH.drive && SH.drive.key && SH.drive.folder);
+const AUDIO_RE = /\.(mp3|m4a|mp4|aac|wav|ogg|oga|opus|webm|flac)$/i;
+const isAudio = (f) => /^(audio|video)\//.test(f.mimeType || "") || AUDIO_RE.test(f.name || "");
+const natSort = (a, b) => a.name.localeCompare(b.name, "pt-BR", { numeric: true, sensitivity: "base" });
+const audioUrl = (id) => `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(SH.drive.key)}`;
+const trackName = (n) => String(n || "").replace(AUDIO_RE, "");
+
+async function gdrive(params) {
+  const u = new URL("https://www.googleapis.com/drive/v3/files");
+  for (const [k, v] of Object.entries({ ...params, key: SH.drive.key })) u.searchParams.set(k, v);
+  let r;
+  try { r = await fetch(u); } catch { throw Object.assign(new Error("rede"), { status: 0 }); }
+  if (!r.ok) {
+    let msg = ""; try { msg = (await r.json()).error.message || ""; } catch {}
+    throw Object.assign(new Error(msg), { status: r.status });
+  }
+  return r.json();
+}
+async function listChildren(id) {
+  const out = []; let pt = "";
+  do {
+    const j = await gdrive({ q: `'${id}' in parents and trashed = false`, fields: "nextPageToken,files(id,name,mimeType,size,videoMediaMetadata(durationMillis))", pageSize: "1000", supportsAllDrives: "true", includeItemsFromAllDrives: "true", ...(pt ? { pageToken: pt } : {}) });
+    out.push(...(j.files || [])); pt = j.nextPageToken || "";
+  } while (pt);
+  return out;
+}
+function driveErrMsg(e) {
+  const st = e && e.status, m = (e && e.message) || "";
+  if (st === 0) return "Sem internet agora. Tente de novo quando estiver conectado.";
+  if (st === 400 && /key/i.test(m)) return "A chave da API não é válida. Confira se copiou a chave inteira.";
+  if (st === 403 && /not been used|disabled|API has not/i.test(m)) return "A Google Drive API não está ativada no projeto da chave. Ative em APIs e serviços → Biblioteca → Google Drive API.";
+  if (st === 403 && /referer|referrer|blocked/i.test(m)) return "A chave tem restrição de site que não inclui este endereço. Confira as restrições da chave.";
+  if (st === 403) return "Sem permissão para ler a pasta. Confira se ela está compartilhada como “Qualquer pessoa com o link”.";
+  if (st === 404) return "Pasta não encontrada. Confira o link da pasta e se ela está compartilhada como “Qualquer pessoa com o link”.";
+  return `Não foi possível ler o Drive (${st || "erro"}${m ? `: ${m}` : ""}).`;
+}
+async function scanDrive() {
+  if (!driveReady() || driveScan) return;
+  const folder = SH.drive.folder;
+  driveErr = ""; driveScan = { done: 0, total: 1 }; driveTried = folder; render();
+  try {
+    const root = { id: folder, name: "", folders: [], files: [] };
+    // várias pastas lidas em paralelo (cada pasta é uma chamada à API)
+    const queue = [[root, 0]];
+    await new Promise((resolve, reject) => {
+      let active = 0, failed = false;
+      const pump = () => {
+        if (failed) return;
+        if (!queue.length && !active) { resolve(); return; }
+        while (active < 6 && queue.length) {
+          const [node, depth] = queue.shift();
+          active++;
+          listChildren(node.id).then((kids) => {
+            for (const k of kids) {
+              if (k.mimeType === "application/vnd.google-apps.folder") {
+                if (depth < 5) { const n = { id: k.id, name: k.name, folders: [], files: [] }; node.folders.push(n); queue.push([n, depth + 1]); driveScan.total++; }
+              } else if (isAudio(k)) node.files.push({ id: k.id, name: k.name, size: Number(k.size || 0), ms: Number((k.videoMediaMetadata || {}).durationMillis || 0) });
+            }
+            node.folders.sort(natSort); node.files.sort(natSort);
+            driveScan.done++; active--;
+            const el = document.querySelector("[data-scan]"); if (el) el.textContent = `${driveScan.done}/${driveScan.total}`;
+            pump();
+          }, (e) => { failed = true; reject(e); });
+        }
+      };
+      pump();
+    });
+    if (SH.drive.folder !== folder) return;   // a pasta mudou enquanto lia
+    driveTree = { folder, at: Date.now(), root };
+    try { localStorage.setItem(TREE_LS, JSON.stringify(driveTree)); } catch {}
+    const n = playables().reduce((a, f) => a + f.files.length, 0);
+    toast(n ? `🎵 ${n} áudios encontrados` : "Nenhum áudio encontrado nessa pasta.");
+  } catch (e) {
+    driveErr = driveErrMsg(e);
+  } finally {
+    driveScan = null; render();
+    if (driveReady() && SH.drive.folder !== folder) setTimeout(scanDrive, 0);   // trocou de pasta no meio da leitura
+  }
+}
+// pastas que têm áudios, com o caminho a partir da pasta principal
+function playables() {
+  const out = [];
+  if (!driveTree || !driveTree.root || driveTree.folder !== SH.drive.folder) return out;
+  const walk = (node, path) => {
+    if (node.files.length) out.push({ id: node.id, name: node.name || "Pasta principal", path, files: node.files });
+    for (const f of node.folders) walk(f, [...path, f.name]);
+  };
+  walk(driveTree.root, []);
+  return out;
+}
+const trackSecs = (f) => durs[f.id] || (f.ms ? f.ms / 1000 : 0) || (f.size ? f.size / 16000 : 30);
+const fmtTime = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+
+function myPlaylist() {
+  const all = playables(), by = new Map(all.map((f) => [f.id, f]));
+  const ids = (S.playlist || []).filter((id) => by.has(id));
+  return ids.map((id) => by.get(id));
+}
+function playList(list, i = 0, kind = "") {
+  if (!list.length) return;
+  Q = { list, i: Math.max(0, Math.min(i, list.length - 1)), kind, errs: 0 };
+  loadTrack(true);
+}
+function loadTrack(play) {
+  const t = Q.list[Q.i]; if (!t) return;
+  audioEl.src = audioUrl(t.id);
+  if (play) { const p = audioEl.play(); if (p && p.catch) p.catch(() => {}); }
+  if (ytPlayer && ytPlayer.pauseVideo) { try { ytPlayer.pauseVideo(); } catch {} }
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: trackName(t.name), artist: t.path.join(" · ") || "Playlist", album: "Diário Vergara", artwork: [{ src: "icons/icon-512.png", sizes: "512x512", type: "image/png" }] });
+    } catch {}
+  }
+  render();
+}
+function nextTrack(auto) {
+  if (Q.i < Q.list.length - 1) { Q.i++; loadTrack(true); return; }
+  if (auto) {
+    const kind = Q.kind;
+    Q = { list: [], i: -1, kind: "", errs: 0 }; audioEl.removeAttribute("src"); audioEl.load(); render();
+    if (kind === "mine") finishPlaylist(); else toast("🎵 Fim da lista");
+  }
+}
+function prevTrack() {
+  if (audioEl.currentTime > 3 || Q.i === 0) { audioEl.currentTime = 0; return; }
+  Q.i--; loadTrack(true);
+}
+function stopAudio() { audioEl.pause(); Q = { list: [], i: -1, kind: "", errs: 0 }; audioEl.removeAttribute("src"); audioEl.load(); render(); }
+function finishPlaylist() {
+  const items = S.days[todayStr()] ? dailyItemsForDay(S.days[todayStr()]) : dailyItems(S.cur.module);
+  if (items.some((i) => i.id === "playlist") && !getDay(todayStr()).checks.playlist) {
+    update((s) => { ensureDay(todayStr()).checks.playlist = true; });
+    toast("🎵 Playlist do dia concluída! Marquei “Ouvir a Playlist” na rotina ✅");
+  } else toast("🎵 Playlist concluída! 👏");
+  burst(["#fbbf24", "#34d399", "#60a5fa", "#ffffff"]);
+}
+function queueOf(folders) {
+  const list = [];
+  for (const f of folders) for (const t of f.files) list.push({ id: t.id, name: t.name, path: f.path.length ? f.path : [f.name] });
+  return list;
+}
+audioEl.addEventListener("ended", () => nextTrack(true));
+audioEl.addEventListener("play", () => { Q.errs = 0; updateMini(); });
+audioEl.addEventListener("pause", updateMini);
+audioEl.addEventListener("timeupdate", updateMini);
+audioEl.addEventListener("loadedmetadata", () => {
+  const t = Q.list[Q.i];
+  if (t && isFinite(audioEl.duration) && audioEl.duration > 0) { durs[t.id] = Math.round(audioEl.duration); try { localStorage.setItem(DURS_LS, JSON.stringify(durs)); } catch {} }
+  updateMini();
+});
+audioEl.addEventListener("error", () => {
+  if (Q.i < 0 || !audioEl.getAttribute("src")) return;
+  const t = Q.list[Q.i];
+  Q.errs++;
+  toast(`Não foi possível tocar “${trackName(t && t.name)}”. ${navigator.onLine ? "Confira o compartilhamento da pasta." : "Sem internet."}`);
+  if (Q.errs >= 3 || !navigator.onLine) { audioEl.pause(); render(); return; }
+  setTimeout(() => nextTrack(true), 600);   // pula o que falhou; se era o último, encerra a lista
+});
+if ("mediaSession" in navigator) {
+  const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
+  h("play", () => audioEl.play()); h("pause", () => audioEl.pause());
+  h("previoustrack", () => prevTrack()); h("nexttrack", () => nextTrack(false));
+  h("seekbackward", () => { audioEl.currentTime = Math.max(0, audioEl.currentTime - 5); });
+  h("seekforward", () => { audioEl.currentTime = Math.min(audioEl.duration || 0, audioEl.currentTime + 5); });
+}
+function updateMini() {
+  const m = document.getElementById("mini"); if (!m) return;
+  const d = isFinite(audioEl.duration) ? audioEl.duration : 0, c = audioEl.currentTime || 0;
+  const r = document.getElementById("mpbar"); if (r && !r.matches(":active")) { r.max = d || 1; r.value = c; r.style.setProperty("--p", d ? (c / d) * 100 + "%" : "0%"); }
+  const cur = document.getElementById("mpcur"); if (cur) cur.textContent = fmtTime(c);
+  const du = document.getElementById("mpdur"); if (du) du.textContent = d ? fmtTime(d) : "–:––";
+  const pb = document.getElementById("mpplay"); if (pb) { pb.innerHTML = audioEl.paused ? PLAY_SVG : PAUSE_SVG; pb.setAttribute("aria-label", audioEl.paused ? "Tocar" : "Pausar"); }
+}
+const PLAY_SVG = `<svg viewBox="0 0 24 24" class="fill"><path d="M8 5.5v13l10.5-6.5z"/></svg>`;
+const PAUSE_SVG = `<svg viewBox="0 0 24 24" class="fill"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>`;
+function miniPlayer() {
+  if (Q.i < 0 || !Q.list[Q.i]) return "";
+  const t = Q.list[Q.i];
+  return `<div class="mini" id="mini" role="region" aria-label="Player da Playlist">
+    <div class="mtop"><span class="memo">🎵</span><span class="mtxt"><b>${esc(trackName(t.name))}</b><small>${esc(t.path.join(" · "))} · ${Q.i + 1}/${Q.list.length}</small></span><button class="iconbtn mclose" data-act="pstop" aria-label="Fechar o player">✕</button></div>
+    <input type="range" id="mpbar" min="0" max="1" step="0.1" value="0" aria-label="Posição do áudio">
+    <div class="mctl"><span id="mpcur">0:00</span>
+      <button class="mbtn" data-act="pprev" aria-label="Anterior"><svg viewBox="0 0 24 24" class="fill"><path d="M7 6h2v12H7zM20 6v12l-9-6z"/></svg></button>
+      <button class="mbtn" data-act="pback" aria-label="Voltar 5 segundos">−5s</button>
+      <button class="mbtn big" id="mpplay" data-act="ptoggle" aria-label="Pausar">${audioEl.paused ? PLAY_SVG : PAUSE_SVG}</button>
+      <button class="mbtn" data-act="pfwd" aria-label="Avançar 5 segundos">+5s</button>
+      <button class="mbtn" data-act="pnext" aria-label="Próximo"><svg viewBox="0 0 24 24" class="fill"><path d="M15 6h2v12h-2zM4 6v12l9-6z"/></svg></button>
+      <span id="mpdur">–:––</span></div>
+  </div>`;
+}
+document.addEventListener("input", (e) => {
+  if (e.target.id === "mpbar") { const v = Number(e.target.value); if (isFinite(v)) audioEl.currentTime = v; e.target.style.setProperty("--p", audioEl.duration ? (v / audioEl.duration) * 100 + "%" : "0%"); }
+});
+document.addEventListener("toggle", (e) => {
+  const g = e.target && e.target.dataset && e.target.dataset.grp;
+  if (g) { if (e.target.open) openGroups.add(g); else openGroups.delete(g); }
+}, true);
+
+function renderPlaylist() {
+  if (!driveReady()) return `${top("Playlist", "Os áudios das aulas, todo dia")}
+    ${sharedBanner()}
+    <section class="card empty"><span class="bigemo">🎵</span><p>Conecte a pasta do Google Drive com os áudios das aulas.<br>É grátis e é feito uma vez só, por você; a Karoline já recebe pronto.</p>
+    <button class="primary" data-act="drivesetup">Configurar a Playlist</button></section>`;
+  if (driveTried !== SH.drive.folder && !driveScan && (!driveTree || driveTree.folder !== SH.drive.folder || Date.now() - driveTree.at > 6 * 3600e3)) setTimeout(scanDrive, 0);
+  const all = playables();
+  const mine = myPlaylist();
+  const mineSecs = mine.reduce((a, f) => a + f.files.reduce((b, t) => b + trackSecs(t), 0), 0);
+  const mineN = mine.reduce((a, f) => a + f.files.length, 0);
+  const inMine = new Set((S.playlist || []));
+  const playing = Q.i >= 0 ? Q.list[Q.i].id : "";
+  const groups = [];
+  for (const f of all) {
+    const g = f.path.length > 1 ? f.path[0] : "";
+    let gr = groups.find((x) => x.name === g);
+    if (!gr) groups.push(gr = { name: g, items: [] });
+    gr.items.push(f);
+  }
+  const folderRow = (f) => {
+    const open = openFolders.has(f.id), secs = f.files.reduce((a, t) => a + trackSecs(t), 0);
+    const label = f.path.length > 1 ? f.path.slice(1).join(" · ") : f.name;
+    return `<div class="frow ${inMine.has(f.id) ? "in" : ""}">
+      <button class="fplay" data-act="pfolder" data-id="${esc(f.id)}" aria-label="Tocar ${esc(label)}"><svg viewBox="0 0 24 24" class="fill"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>
+      <button class="fname" data-act="fopen" data-id="${esc(f.id)}" aria-expanded="${open}"><b>${esc(label)}</b><small>${f.files.length} ${f.files.length === 1 ? "áudio" : "áudios"} · ≈ ${fmtTime(secs)}</small></button>
+      <button class="fadd ${inMine.has(f.id) ? "on" : ""}" data-act="ptoggleadd" data-id="${esc(f.id)}" aria-pressed="${inMine.has(f.id)}">${inMine.has(f.id) ? "✓ Na playlist" : "＋ Playlist"}</button>
+    </div>
+    ${open ? `<ol class="tracks">${f.files.map((t, k) => `<li class="${t.id === playing ? "now" : ""}"><button class="tplay" data-act="ptrack" data-id="${esc(f.id)}" data-i="${k}"><span class="tn">${k + 1}</span><span class="tt">${esc(trackName(t.name))}</span><span class="td">${fmtTime(trackSecs(t))}</span></button><a class="iconbtn tdl" href="${audioUrl(t.id)}" target="_blank" rel="noopener" download="${esc(t.name)}" aria-label="Baixar ${esc(t.name)}">${ic("download")}</a></li>`).join("")}</ol>` : ""}`;
+  };
+  const scanning = driveScan ? `<p class="band">${emo("🔄", "xs")}<span>Lendo as pastas do Drive… <b data-scan>${driveScan.done}/${driveScan.total}</b></span></p>` : "";
+  return `
+  ${top("Playlist", "Os áudios das aulas, todo dia")}
+  ${sharedBanner()}
+  <section class="card myplay">
+    <div class="cardhead"><span class="cardemo">🎧</span><div><h3>Minha playlist</h3><p class="sub">${mine.length ? `${mine.length} ${mine.length === 1 ? "aula" : "aulas"} · ${mineN} áudios · ≈ ${Math.round(mineSecs / 60)} min` : "Vazia: toque em ＋ Playlist numa aula abaixo"}</p></div></div>
+    ${mineSecs > 32 * 60 ? `<p class="band warn">${emo("⏰", "xs")}<span>Passou de ~30 min. O método pede para tirar as aulas mais antigas.</span><button class="textbtn" data-act="pdropold">Tirar a mais antiga</button></p>` : ""}
+    ${mine.length ? `<div class="chips">${mine.map((f) => `<span class="pchip">${esc(f.path.join(" · ") || f.name)}<button data-act="ptoggleadd" data-id="${esc(f.id)}" aria-label="Tirar da playlist">✕</button></span>`).join("")}</div>
+      <button class="primary" data-act="pmine">${PLAY_SVG}Tocar a playlist</button>` : ""}
+    <p class="foot">Ouça a playlist completa 1 vez por dia, com atenção (pode ser caminhando ou dirigindo). Não leia o texto enquanto ouve. Ao terminar, “Ouvir a Playlist” é marcado na rotina.</p>
+  </section>
+  <h2 class="sect">📚 Todas as aulas <small>${all.length}</small><button class="textbtn sectbtn" data-act="pscan" ${driveScan ? "disabled" : ""}>${ic("repeat")}Atualizar</button></h2>
+  ${scanning}
+  ${driveErr ? `<p class="band warn">${emo("⚠️", "xs")}<span>${esc(driveErr)}</span></p>` : ""}
+  ${all.length ? groups.map((gr) => gr.name
+    ? `<details class="card fgroup" data-grp="${esc(gr.name)}" ${openGroups.has(gr.name) ? "open" : ""}><summary><b>${esc(gr.name)}</b><small>${gr.items.length} ${gr.items.length === 1 ? "pasta" : "pastas"}</small>${ic("chev")}</summary><div class="flist">${gr.items.map(folderRow).join("")}</div></details>`
+    : `<section class="card fgroup"><div class="flist">${gr.items.map(folderRow).join("")}</div></section>`).join("")
+    : driveScan ? "" : `<section class="card empty"><span class="bigemo">📂</span><p>Nenhum áudio encontrado ainda.<br>Confira a pasta em Ajustes → Playlist e toque em Atualizar.</p></section>`}
+  ${driveTree && driveTree.folder === SH.drive.folder ? `<p class="foot">Lista atualizada ${relTime(driveTree.at)}. Colocou áudios novos no Drive? Toque em Atualizar.</p>` : ""}`;
+}
+function relTime(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? "agora" : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : `há ${Math.round(m / 1440)} dias`; }
+
+function driveView() {
+  const d = SH.drive || {};
+  return `<div class="reader">
+    <button class="back" data-act="sub" data-id="">${ic("left")}Ajustes</button>
+    <h1 class="rtitle">🎵 Playlist (Google Drive)</h1>
+    <p class="sub">Feito uma vez, por você. A configuração vale para você e a Karoline.</p>
+    ${sharedBanner()}
+    <section class="card form">
+      <label class="notelabel">Link da pasta do Google Drive<input id="drv-folder" type="url" inputmode="url" placeholder="https://drive.google.com/drive/folders/…" value="${esc(d.folderUrl || d.folder || "")}"></label>
+      <label class="notelabel">Chave da API do Google<input id="drv-key" type="text" autocomplete="off" spellcheck="false" placeholder="AIza…" value="${esc(d.key || "")}"></label>
+      <button class="primary" data-act="drivesave">Salvar e ler os áudios</button>
+      ${driveErr ? `<p class="band warn">${emo("⚠️", "xs")}<span>${esc(driveErr)}</span></p>` : ""}
+      ${driveReady() && driveTree && driveTree.folder === d.folder ? `<p class="foot">✅ ${playables().reduce((a, f) => a + f.files.length, 0)} áudios em ${playables().length} pastas · atualizado ${relTime(driveTree.at)}</p>` : ""}
+    </section>
+    <details class="card howto">
+      <summary><span class="cardemo">🧭</span><span><b>Passo a passo</b><small>pasta no Drive + chave grátis</small></span>${ic("chev")}</summary>
+      <ol class="steplist">
+        <li>No Google Drive, crie uma pasta (ex.: <b>Playlist Vergara</b>) e coloque dentro as pastas dos módulos e aulas com os áudios.</li>
+        <li>Na pasta principal: <b>Compartilhar → Acesso geral → Qualquer pessoa com o link (Leitor)</b>. Copie o link.</li>
+        <li>Abra <b>console.cloud.google.com</b> com sua conta, escolha o projeto <b>vergara-diario</b>.</li>
+        <li><b>APIs e serviços → Biblioteca</b> → procure <b>Google Drive API</b> → <b>Ativar</b>.</li>
+        <li><b>APIs e serviços → Credenciais → Criar credenciais → Chave de API</b>. Copie a chave (começa com AIza).</li>
+        <li>Recomendado: em <b>Restrições da chave</b>, restrinja a API à <b>Google Drive API</b>.</li>
+        <li>Cole o link da pasta e a chave aqui em cima e toque em <b>Salvar</b>.</li>
+      </ol>
+      <p class="foot">Nada disso pede cartão. Para incluir áudios novos depois, é só colocar no Drive e tocar em Atualizar na aba Playlist.</p>
+    </details>
+  </div>`;
+}
+function saveDrive() {
+  const fUrl = (document.getElementById("drv-folder") || {}).value || "", key = ((document.getElementById("drv-key") || {}).value || "").trim();
+  const folder = driveFolderId(fUrl);
+  if (!folder) { toast("Link da pasta inválido. Copie o link de compartilhamento da pasta."); return; }
+  if (!/^[\w-]{20,}$/.test(key)) { toast("Chave da API inválida. Ela começa com AIza…"); return; }
+  setShared((sh) => { sh.drive = { folder, folderUrl: fUrl.trim(), key }; });
+  driveErr = ""; driveTried = "";
+  scanDrive();
+}
 
 setInterval(() => {
   const el = S && S.timer && document.querySelector("[data-clock]");
