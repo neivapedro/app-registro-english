@@ -1,8 +1,8 @@
 // Service worker: deixa o app abrir offline.
 // Aumente a versão ao publicar mudanças.
-const VERSION = "v3";
+const VERSION = "v4";
 const CACHE = "vergara-" + VERSION;
-const SHELL = ["./", "index.html", "style.css", "app.js", "content.js", "firebase-config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
+const SHELL = ["./", "index.html", "style.css", "app.js", "content.js", "firebase-config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/icon-maskable-512.png", "icons/logo.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

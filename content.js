@@ -50,7 +50,6 @@
   const AULAS_STEP = { id: "aulas", label: "Assistir às aulas do módulo", hint: "" };
 
   const MODULE_NOTES = {
-    1: "Se este módulo tiver aulas introdutórias antes do texto, faça-as normalmente e marque os passos quando chegar no texto.",
     15: "Módulo 15 (7 dias): NÃO precisa minerar. Faça juntos: 1 h de Mar por dia, revisar o Anki e assistir às aulas. Aqui as aulas explicam como fazer o Mar.",
     16: "A partir deste módulo a mineração volta e segue até o fim do curso.",
     22: "Aula “Os 4 níveis do listening” está neste módulo.",

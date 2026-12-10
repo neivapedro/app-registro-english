@@ -56,6 +56,8 @@ function subSteps(n) {
   return st === 1 ? [...C.TEXT_STEPS, C.ANKI_STEP] : [...C.TEXT_STEPS];
 }
 
+const textStage = (n) => stageOf(n).n <= 2;   // etapas 1 e 2: cada aula tem os passos do estudo de texto
+
 function defaultCount(n) {
   const st = stageOf(n);
   const total = C.LESSONS_PER_STAGE[st.n];
@@ -237,7 +239,7 @@ function applyRow(s, row, val) {
     const n = s.cur.module, L = ensureMod(n).lessons[Number(row.dataset.i)];
     if (!L) return;
     L.done = val ? (L.done || today) : null;
-    if (L.kind === "texto") {
+    if (textStage(n)) {
       L.sub = {};
       if (val) for (const st of subSteps(n)) L.sub[st.id] = today;
     }
@@ -247,9 +249,10 @@ function applyRow(s, row, val) {
     const n = s.cur.module, m = ensureMod(n), L = m.lessons[Number(row.dataset.i)];
     if (!L) return;
     L.sub ||= {};
+    if (L.done) { for (const st of subSteps(n)) L.sub[st.id] ||= L.done; }   // aula já concluída: materializa os passos
     if (val) L.sub[row.dataset.id] = today; else delete L.sub[row.dataset.id];
     const all = subSteps(n).every((st) => L.sub[st.id]);
-    L.done = all ? (L.done || today) : null;
+    L.done = all ? today : null;
     if (m.done && !m.lessons.every(lessonDone)) m.done = null;
   } else if (kind === "daily") {
     ensureDay(viewDate).checks[row.dataset.id] = val;
@@ -289,8 +292,7 @@ function act(name, el) {
     case "tab": view = id; if (id === "today") viewDate = todayStr(); render(); window.scrollTo(0, 0); break;
     case "add": update((s) => { const d = ensureDay(viewDate); d.vals[id] = Math.max(0, Number(d.vals[id] || 0) + Number(el.dataset.n)); }); buzz(8); break;
     case "date": viewDate = addDays(viewDate, Number(el.dataset.n)); if (viewDate > todayStr()) viewDate = todayStr(); render(); break;
-    case "kind": update((s) => { const L = ensureMod(s.cur.module).lessons[i]; L.kind = L.kind === "texto" ? "aula" : "texto"; L.open = L.kind === "texto"; L.sub = {}; if (L.kind === "texto") L.done = null; }); buzz(); break;
-    case "open": update((s) => { const L = ensureMod(s.cur.module).lessons[i]; L.open = !L.open; }); break;
+    case "open": update((s) => { const L = ensureMod(s.cur.module).lessons[i]; L.open = !isOpen(s.cur.module, i); }); break;
     case "edit": editing = S.cur.module; ensureMod(editing); render(); break;
     case "closeedit": editing = null; render(); break;
     case "saveedit": saveEdit(); break;
@@ -386,24 +388,28 @@ function slider(label) {
 }
 
 /* ───────────────────────── telas ───────────────────────── */
+const firstOpen = (n) => lessonsOf(n).findIndex((l) => !lessonDone(l));
+function isOpen(n, i) { const l = lessonsOf(n)[i]; return l.open !== undefined ? !!l.open : i === firstOpen(n); }
+
 function lessonCard() {
   const cur = S.cur.module;
   const stage = stageOf(cur);
   const L = lessonsOf(cur);
   const p = modProgress(cur);
-  const text = stage.n <= 2;
+  const text = textStage(cur);
+  const steps = text ? subSteps(cur) : [];
   const note = C.MODULE_NOTES[cur] || "";
   const rows = L.map((l, i) => {
     const title = l.t || `Aula ${i + 1}`;
-    const isText = text && l.kind === "texto";
-    const right = text
-      ? `<span class="acts">
-          <button class="mini ${isText ? "on" : ""}" data-act="kind" data-i="${i}" title="Marcar como aula de estudo de texto" aria-label="Aula de estudo de texto">${ICON.book}</button>
-          ${isText ? `<button class="mini ${l.open ? "on" : ""}" data-act="open" data-i="${i}" aria-label="Mostrar passos">${ICON.chev}</button>` : ""}
-        </span>` : "";
-    let html = row({ k: "lesson", i, done: lessonDone(l), title, hint: isText ? "Estudo de texto · 7 passos" : "", right, extra: l.done ? `<small class="when">feito ${relDate(l.done)}</small>` : "" });
-    if (isText && l.open) {
-      html += `<div class="subs">${subSteps(cur).map((st, j) => row({ k: "sub", i, id: st.id, done: !!(l.sub || {})[st.id], title: `${j + 1}. ${st.label}`, hint: st.hint, cls: "sub" })).join("")}</div>`;
+    if (!text) return row({ k: "lesson", i, done: lessonDone(l), title, extra: l.done ? `<small class="when">feito ${relDate(l.done)}</small>` : "" });
+    const has = (id) => !!l.done || !!(l.sub || {})[id];
+    const k = steps.filter((st) => has(st.id)).length;
+    const open = isOpen(cur, i);
+    const right = `<span class="acts"><span class="frac">${k}/${steps.length}</span><button class="mini ${open ? "on" : ""}" data-act="open" data-i="${i}" aria-label="Mostrar passos">${ICON.chev}</button></span>`;
+    let html = row({ k: "lesson", i, done: lessonDone(l), title, hint: l.done ? "" : (k ? `${k} de ${steps.length} passos feitos` : "Toque para ver os passos"), right,
+      extra: l.done ? `<small class="when">feito ${relDate(l.done)}</small>` : "", cls: "tl" });
+    if (open) {
+      html += `<div class="subs">${steps.map((st, j) => row({ k: "sub", i, id: st.id, done: has(st.id), title: `${j + 1}. ${st.label}`, hint: st.hint, cls: "sub" })).join("")}</div>`;
     }
     return html;
   }).join("");
@@ -416,7 +422,7 @@ function lessonCard() {
     </div>
     ${bar(p.total ? (p.done / p.total) * 100 : 0, p.done === p.total ? "ok" : "")}
     ${note ? `<p class="note">💡 ${esc(note)}</p>` : ""}
-    <p class="tip">👉 Toque, arraste a linha para a direita ou deslize o dedo sobre as bolinhas para marcar várias de uma vez.</p>
+    <p class="tip">${text ? "Cada aula só fica verde quando todos os passos dela estiverem feitos. Toque na aula para abrir os passos; arraste a linha para a direita para marcar a aula inteira." : "Toque, arraste a linha para a direita ou deslize o dedo sobre as bolinhas para marcar várias."}</p>
     <div class="list">${rows}</div>
     <div class="cardfoot">
       <button class="chip" data-act="addlesson">＋ Aula</button>
@@ -632,7 +638,7 @@ function startSession(sess, state) {
 
 function renderProfiles() {
   $app.innerHTML = `<main class="center">
-    <div class="logo">📘</div>
+    <img class="logo" src="icons/logo.png" alt="" width="96" height="96">
     <h1>Diário Vergara 5.0</h1>
     <p class="muted">Quem vai estudar agora?</p>
     ${C.PROFILES.map((p, i) => `<button class="primary" data-profile="${i}">${esc(p)}</button>`).join("")}
@@ -642,7 +648,7 @@ function renderProfiles() {
 
 function renderLogin(msg = "", pickName = false) {
   $app.innerHTML = `<main class="center">
-    <div class="logo">📘</div>
+    <img class="logo" src="icons/logo.png" alt="" width="96" height="96">
     <h1>Diário Vergara 5.0</h1>
     ${pickName ? `
       <p class="muted">Primeiro acesso: quem é você?</p>
@@ -776,6 +782,7 @@ function endPointer(e, cancelled) {
   }
   // toque simples
   buzz(10);
+  if (row.dataset.k === "lesson" && textStage(S.cur.module) && !d.onBox) { act("open", row); return; }   // abre/fecha os passos
   update((s) => applyRow(s, row, !d.start));
 }
 document.addEventListener("pointerup", (e) => endPointer(e, false));

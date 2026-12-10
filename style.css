@@ -22,7 +22,7 @@ h2 { font-size: 1.2rem; margin: 2px 0; letter-spacing: -.01em; }
 h3 { font-size: 1.06rem; margin: 0; letter-spacing: -.01em; }
 .muted { color: var(--muted); font-size: .9rem; margin: 4px 0; }
 .small { font-size: .8rem; }
-.logo { font-size: 3.4rem; }
+.logo { width: 96px; height: 96px; margin: 0 auto; object-fit: contain; filter: drop-shadow(0 8px 14px rgba(0,0,0,.18)); }
 
 .top { display: flex; justify-content: space-between; align-items: center; margin: 4px 2px 16px; }
 .top p { margin: 3px 0 0; color: var(--muted); font-size: .9rem; }
@@ -169,3 +169,6 @@ nav button.on { color: var(--accent-ink); background: linear-gradient(135deg, va
 .confetti { position: fixed; bottom: 30vh; font-size: 1.6rem; z-index: 40; pointer-events: none; animation: pop 1.5s cubic-bezier(.2,.7,.3,1) forwards; }
 @keyframes pop { to { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.frac { font-size: .78rem; font-weight: 700; color: var(--muted); padding: 0 4px; align-self: center; }
+.swipe.tl .txt b { font-size: 1.02rem; }

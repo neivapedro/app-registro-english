@@ -7,7 +7,7 @@ progresso, marcado com simples checks.
 ## O que o app faz
 - **Hoje**: etapa/módulo atuais, onde você parou, a **lista de aulas do módulo** (toque, arraste a
   linha para a direita ou deslize sobre as bolinhas para marcar várias) e a rotina diária (Anki,
-  Playlist, Mar em minutos, frases mineradas). Nas aulas de estudo de texto (📖) abrem os 7 passos
+  Playlist, Mar em minutos, frases mineradas). Nas etapas 1 e 2, cada aula tem 7 passos e só fica verde com todos feitos
   (áudio → vídeo → linha a linha → texto+áudio → só áudio → Playlist → Anki). Ao marcar todas as
   aulas, deslize para concluir o módulo.
   O curso tem 314 aulas (95/65/69/41/14/30 por etapa); a divisão por módulo não é pública, então
