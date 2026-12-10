@@ -31,19 +31,20 @@ function toast(msg) {
   toast._t = setTimeout(() => t.classList.remove("show"), 2800);
 }
 
-function burst() {
-  const em = ["🎉", "✨", "🌟", "💚", "🎊"];
-  for (let i = 0; i < 26; i++) {
-    const s = document.createElement("span");
+function burst(colors = ["#0d9488", "#d97706", "#2563eb", "#7c3aed", "#db2777"]) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (let i = 0; i < 80; i++) {
+    const s = document.createElement("i");
     s.className = "confetti";
-    s.textContent = em[i % em.length];
-    s.style.left = 50 + (Math.random() - 0.5) * 30 + "vw";
+    s.style.background = colors[i % colors.length];
+    s.style.left = 50 + (Math.random() - 0.5) * 24 + "vw";
     s.style.setProperty("--dx", (Math.random() - 0.5) * 120 + "vw");
-    s.style.setProperty("--dy", -(30 + Math.random() * 50) + "vh");
-    s.style.setProperty("--rot", Math.random() * 720 - 360 + "deg");
-    s.style.animationDelay = Math.random() * 120 + "ms";
+    s.style.setProperty("--dy", -(40 + Math.random() * 45) + "vh");
+    s.style.setProperty("--rot", Math.random() * 1440 - 720 + "deg");
+    s.style.animationDelay = Math.random() * 160 + "ms";
+    if (i % 3 === 0) s.style.borderRadius = "50%";
     document.body.appendChild(s);
-    setTimeout(() => s.remove(), 1700);
+    setTimeout(() => s.remove(), 2600);
   }
 }
 
@@ -259,6 +260,7 @@ function applyRow(s, row, val) {
     const n = s.cur.module, L = ensureMod(n).lessons[Number(row.dataset.i)];
     if (!L) return;
     L.done = val ? (L.done || today) : null;
+    if (val) delete L.open;
     if (textStage(n)) {
       L.sub = {};
       if (val) for (const st of subSteps(n)) L.sub[st.id] = today;
@@ -273,6 +275,7 @@ function applyRow(s, row, val) {
     if (val) L.sub[row.dataset.id] = today; else delete L.sub[row.dataset.id];
     const all = subSteps(n).every((st) => L.sub[st.id]);
     L.done = all ? today : null;
+    if (all) { delete L.open; peek = ""; }
     if (m.done && !m.lessons.every(lessonDone)) m.done = null;
   } else if (kind === "daily") {
     ensureDay(viewDate).checks[row.dataset.id] = val;
@@ -299,10 +302,10 @@ function advance() {
     while (nx < C.LAST_MODULE && !hasLessons(nx)) { ensureMod(nx).done = todayStr(); nx++; }
     s.cur.module = nx;
   });
-  burst(); buzz([20, 40, 20]);
+  buzz([20, 40, 20]);
   const next = stageOf(S.cur.module);
-  if (next.n !== stage.n) toast(`${next.emoji} Bem-vindo à fase ${next.name}! 🎉`);
-  else if (cur === C.LAST_MODULE) toast("Último módulo concluído! 🎉");
+  if (next.n !== stage.n) { celebrate = next.n; render(); burst([next.color, PH[next.n].ink, next.color2, "#fbbf24", "#ffffff"]); }
+  else if (cur === C.LAST_MODULE) { toast("Último módulo concluído! 🎉"); burst(); }
   else toast(`Módulo ${cur} concluído ✅`);
   window.scrollTo(0, 0);
 }
@@ -311,7 +314,15 @@ function advance() {
 function act(name, el) {
   const id = el.dataset.id, i = Number(el.dataset.i);
   switch (name) {
-    case "tab": view = id; if (id === "today") viewDate = todayStr(); render(); window.scrollTo(0, 0); break;
+    case "tab": view = id; reading = ""; settingsSub = ""; if (id === "today") viewDate = todayStr(); render(); window.scrollTo(0, 0); break;
+    case "mtab": methodTab = id; render(); break;
+    case "read": reading = id; render(); window.scrollTo(0, 0); break;
+    case "sub": settingsSub = id; render(); window.scrollTo(0, 0); break;
+    case "peek": peek = peek === id ? "" : id; render(); break;
+    case "tip": showTip = !showTip; render(); break;
+    case "tipok": try { localStorage.setItem(TIP_KEY, "1"); } catch {} showTip = false; render(); break;
+    case "celebok": celebrate = 0; render(); window.scrollTo(0, 0); break;
+    case "cnt": setCount(Number(id), lessonsOf(Number(id)).length + Number(el.dataset.n)); buzz(8); break;
     case "add": update((s) => { const d = ensureDay(viewDate); d.vals[id] = Math.max(0, Number(d.vals[id] || 0) + Number(el.dataset.n)); }); buzz(8); break;
     case "date": viewDate = addDays(viewDate, Number(el.dataset.n)); if (viewDate > todayStr()) viewDate = todayStr(); render(); break;
     case "open": update((s) => { const L = ensureMod(s.cur.module).lessons[i]; L.open = !isOpen(s.cur.module, i); }); break;
@@ -345,6 +356,13 @@ function saveEdit() {
   toast("Lista de aulas atualizada ✅");
 }
 
+function setCount(n, value) {
+  const want = Math.max(0, Math.min(200, Math.floor(Number(value) || 0)));
+  let got = want;
+  update((s) => { const m = ensureMod(n); got = resizeLessons(m, want); m.confirmed = true; });
+  toast(got === want ? `Módulo ${n}: ${got} aulas ✅` : `Módulo ${n}: ficou com ${got} (há aulas marcadas além de ${want})`);
+}
+
 function exportData() {
   const blob = new Blob([JSON.stringify({ name: session.name, exportedAt: new Date().toISOString(), state: S }, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -357,35 +375,121 @@ function exportData() {
 async function logout() {
   if (session.mode === "cloud") await cloud.signOut();
   else { localStorage.removeItem(LS + "last"); }
-  session = null; S = null; view = "today";
+  session = null; S = null; view = "today"; reading = ""; settingsSub = ""; celebrate = 0;
   if (cloud) renderLogin(); else renderProfiles();
 }
 
-/* ───────────────────────── componentes ───────────────────────── */
-const ICON = {
-  today: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
-  progress: '<svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-7"/></svg>',
-  history: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>',
-  settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/></svg>',
-  method: '<svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.7 4.5 5v12c2.5-.3 5.5 0 7.5 1.5 2-1.5 5-1.8 7.5-1.5V5C17 4.7 14 5 12 6.5zM12 6.5v12"/></svg>',
-  chev: '<svg viewBox="0 0 24 24"><path d="M8 10l4 4 4-4"/></svg>',
-  book: '<svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.7 4.5 5v12c2.5-.3 5.5 0 7.5 1.5 2-1.5 5-1.8 7.5-1.5V5C17 4.7 14 5 12 6.5zM12 6.5v12"/></svg>',
+/* ───────────────────────── visual: ícones (traço 2 px) e cores das fases ───────────────────────── */
+const wave = (y) => `M2 ${y}c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2 2-2 4-2`;
+const P = {
+  check: '<path d="M5 12.5l4.2 4.2L19 7"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
+  right: '<path d="M9 6l6 6-6 6"/>',
+  left: '<path d="M15 6l-6 6 6 6"/>',
+  today: '<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16 9.7"/>',
+  progress: '<path d="M5 20v-8M12 20V5M19 20v-5"/>',
+  history: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/>',
+  settings: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+  method: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  layers: '<path d="M12 2.5l9 5-9 5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/>',
+  pickaxe: '<path d="M14.5 9.5L4 20"/><path d="M12.8 7.8l3.4 3.4"/><path d="M8.5 4.4Q19.6 1.4 19.6 15.5"/>',
+  waves: `<path d="${wave(7)}"/><path d="${wave(13)}"/><path d="${wave(19)}"/>`,
+  transit: '<path d="M8 3L4 7l4 4"/><path d="M4 7h16"/><path d="M16 21l4-4-4-4"/><path d="M20 17H4"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+  pen: '<path d="M12 20h9"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
+  video: '<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  ear: '<path d="M6 8.5a6.5 6.5 0 1 1 13 0c0 6-6 6-6 10a3.5 3.5 0 1 1-7 0"/><path d="M15 8.5a2.5 2.5 0 0 0-5 0v1a2 2 0 1 1 0 4"/>',
+  playlist: '<path d="M21 15V6"/><circle cx="18.5" cy="17.5" r="2.5"/><path d="M12 12H3M16 6H3M12 18H3"/>',
+  cards: '<rect x="3" y="7" width="14" height="14" rx="2.5"/><path d="M7 3h11.5A2.5 2.5 0 0 1 21 5.5V17"/>',
+  text: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 8.5h8M8 12.5h5"/>',
+  mic: '<rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M19 10.5v.5a7 7 0 0 1-14 0v-.5M12 18v3.5"/>',
+  repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4.5M12 8h.01"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.2 9.3a3 3 0 0 1 5.7 1.2c0 2-2.9 2.6-2.9 4.2"/><path d="M12 17.6h.01"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  edit: '<path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
+  upload: '<path d="M12 15V3M7 8l5-5 5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
+  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4.1a4 4 0 0 1 0 7.8M22 21a7 7 0 0 0-4-6.3"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9z"/>',
+  phone: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18h2"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+  list: '<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+  sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z"/>',
+  circle: '<circle cx="12" cy="12" r="8.5"/>',
+  checkc: '<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16 9.7"/>',
 };
+const ic = (name, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || ""}</svg>`;
+const ICON = { today: ic("today"), progress: ic("progress"), method: ic("method"), history: ic("history"), settings: ic("settings") };
 
-function bar(pct, cls = "") {
-  return `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>`;
+// Cor de texto de cada fase (contraste AA sobre branco) e a versão clara para o modo escuro.
+const PH = {
+  1: { ink: "#0F766E", inkD: "#2DD4BF", icon: "layers" },
+  2: { ink: "#B45309", inkD: "#FBBF24", icon: "pickaxe" },
+  3: { ink: "#1D4ED8", inkD: "#60A5FA", icon: "waves" },
+  4: { ink: "#6D28D9", inkD: "#A78BFA", icon: "transit" },
+  5: { ink: "#BE185D", inkD: "#F472B6", icon: "target" },
+};
+const tint = (st) => `--c1:${st.color};--c2:${st.color2};--ph-l:${PH[st.n].ink};--ph-d:${PH[st.n].inkD}`;
+const phIcon = (st, cls = "") => ic(PH[st.n].icon, cls);
+
+const STEP_UI = {
+  audio: { short: "Áudio", icon: "headphones", g: 0 },
+  video: { short: "Videoaula", icon: "video", g: 0 },
+  linha: { short: "Desvendar", icon: "search", g: 1 },
+  texto_audio: { short: "Praticar", icon: "method", g: 1 },
+  so_audio: { short: "Dominar", icon: "ear", g: 1 },
+  playlist_add: { short: "Playlist", icon: "playlist", g: 2 },
+  anki_frases: { short: "Anki", icon: "cards", g: 2 },
+};
+const STEP_GROUPS = ["Antes da aula", "Método", "Registrar"];
+const DAILY_ICON = { anki: "cards", playlist: "playlist", mar: "waves", frases: "text", output: "cards", fala: "mic" };
+const METHOD_ICON = { desvendar: "search", praticar: "method", dominar: "ear", srs: "cards", mining: "pickaxe", bidirecional: "transit", shadowing: "mic", ciclo: "repeat" };
+
+/* estado só de interface (não vai para os dados) */
+let showTip = false;      // dica de como marcar aberta pelo botão ?
+let peek = "";            // passo com a dica aberta (ⓘ)
+let methodTab = "course"; // aba Método: "course" | "method"
+let reading = "";         // texto aberto na tela de leitura
+let settingsSub = "";     // subtela dos Ajustes
+let celebrate = 0;        // fase recém-iniciada (tela de boas-vindas)
+const TIP_KEY = "vergara5:ui:tip";
+const tipSeen = () => { try { return localStorage.getItem(TIP_KEY) === "1"; } catch { return true; } };
+
+// valores anteriores de anéis e barras, para animar a transição
+const anim = new Map();
+const clamp = (p) => Math.max(0, Math.min(100, p || 0));
+function from(key, p) { if (!key) return p; const f = anim.has(key) ? anim.get(key) : p; anim.set(key, p); return f; }
+
+function bar(pct, cls = "", key = "") {
+  const p = clamp(pct), f = from(key, p);
+  return `<div class="bar ${cls}"><i style="width:${f}%" ${f !== p ? `data-w="${p}"` : ""}></i></div>`;
 }
 
-function ring(pct, label, sub) {
-  const r = 34, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, pct));
-  return `<div class="ring"><svg viewBox="0 0 80 80"><circle class="rt" cx="40" cy="40" r="${r}"/><circle class="rp" cx="40" cy="40" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p / 100)}"/></svg><div><b>${label}</b><small>${sub}</small></div></div>`;
+function ring(pct, label, sub, key = "") {
+  const r = 34, c = 2 * Math.PI * r, p = clamp(pct), f = from(key, p);
+  const off = (x) => (c * (1 - x / 100)).toFixed(2);
+  const pop = f < 100 && p >= 100 ? "pop" : "";
+  return `<div class="ring ${p >= 100 ? "full" : ""} ${pop}"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="rt" cx="40" cy="40" r="${r}"/><circle class="rp" cx="40" cy="40" r="${r}" stroke-dasharray="${c.toFixed(2)}" style="stroke-dashoffset:${off(f)}" ${f !== p ? `data-to="${off(p)}"` : ""}/></svg><div><b>${label}</b>${sub ? `<small>${sub}</small>` : ""}</div></div>`;
 }
+
+function miniRing(k, n) {
+  const r = 8, c = 2 * Math.PI * r;
+  return `<svg class="mring" viewBox="0 0 20 20" aria-label="${k} de ${n} passos"><circle class="rt" cx="10" cy="10" r="${r}"/><circle class="rp" cx="10" cy="10" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${(c * (1 - k / n)).toFixed(2)}"/></svg>`;
+}
+
+const CHECK = `<span class="hit"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span></span>`;
 
 // linha marcável (toque, arraste para a direita ou arraste sobre a bolinha)
-function row({ k, id = "", i = "", done, title, hint = "", extra = "", right = "", cls = "" }) {
+function row({ k, id = "", i = "", done, title, icon = "", hint = "", extra = "", right = "", cls = "" }) {
   return `<div class="swipe ${done ? "done" : ""} ${cls}" data-k="${k}" data-id="${esc(id)}" data-i="${i}" data-s="${done ? 1 : 0}" role="checkbox" aria-checked="${done}" tabindex="0">
-    <span class="hit"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span></span>
-    <span class="txt"><b>${esc(title)}</b>${hint ? `<small>${esc(hint)}</small>` : ""}${extra}</span>
+    ${CHECK}
+    <span class="txt"><b>${icon ? ic(icon, "lead") : ""}<span>${esc(title)}</span></b>${hint ? `<small>${hint}</small>` : ""}${extra}</span>
     ${right}
   </div>`;
 }
@@ -393,17 +497,23 @@ function row({ k, id = "", i = "", done, title, hint = "", extra = "", right = "
 function numRow(item, day) {
   const v = Number(day.vals[item.id] || 0);
   const done = itemDone(item, day);
-  const chips = item.type === "minutes" ? [15, 30, 60] : [1, 5, 10];
+  const step = item.type === "minutes" ? 5 : 1;
+  const chips = item.type === "minutes" ? [15, 30, 60] : [5, 10];
   return `<div class="numrow ${done ? "done" : ""}">
-    <span class="hit"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span></span>
-    <span class="txt"><b>${esc(item.label)}</b>${item.hint ? `<small>${esc(item.hint)}</small>` : ""}
-      <span class="numctl">
-        <input type="number" inputmode="numeric" min="0" step="1" value="${v}" data-field="${item.id}" aria-label="${esc(item.label)}">
-        <em>${item.unit}${item.target ? ` / ${item.target}` : ""}</em>
-        ${chips.map((n) => `<button class="chip" data-act="add" data-id="${item.id}" data-n="${n}">+${n}</button>`).join("")}
-        <button class="chip ghost" data-act="add" data-id="${item.id}" data-n="-1" aria-label="menos 1">−1</button>
-      </span>
-    </span>
+    <div class="nhead">
+      <span class="box" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span>
+      <span class="txt"><b>${ic(DAILY_ICON[item.id] || "text", "lead")}<span>${esc(item.label)}</span></b>${item.hint ? `<small>${esc(item.hint)}</small>` : ""}</span>
+    </div>
+    ${item.target ? `<div class="meter">${bar((v / item.target) * 100, done ? "ok" : "", "d:" + item.id)}<span><b>${v}</b> / ${item.target} ${item.unit}</span></div>` : ""}
+    <div class="numctl">
+      <div class="stepper">
+        <button class="stp" data-act="add" data-id="${item.id}" data-n="-${step}" aria-label="menos ${step}" ${v <= 0 ? "disabled" : ""}>${ic("minus")}</button>
+        <input type="number" inputmode="numeric" min="0" step="1" value="${v}" data-field="${item.id}" aria-label="${esc(item.label)} (${item.unit})">
+        <button class="stp" data-act="add" data-id="${item.id}" data-n="${step}" aria-label="mais ${step}">${ic("plus")}</button>
+      </div>
+      <span class="unit">${item.unit}</span>
+      <span class="quick">${chips.map((n) => `<button class="chip" data-act="add" data-id="${item.id}" data-n="${n}">+${n}</button>`).join("")}</span>
+    </div>
   </div>`;
 }
 
@@ -411,13 +521,34 @@ function slider(label) {
   return `<div class="slide" data-slide><span class="label">${esc(label)}</span><span class="thumb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></span></div>`;
 }
 
+const avatar = (cls = "", attrs = "") => `<span class="avatar ${cls}" ${attrs}>${esc((session.name || "?").charAt(0))}</span>`;
+
+function top(title, sub, right = "") {
+  return `<header class="top"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${right}</header>`;
+}
+
 /* ───────────────────────── telas ───────────────────────── */
 const firstOpen = (n) => lessonsOf(n).findIndex((l) => !lessonDone(l));
 function isOpen(n, i) { const l = lessonsOf(n)[i]; return l.open !== undefined ? !!l.open : i === firstOpen(n); }
 
+function stepsBlock(cur, i, l, steps) {
+  const has = (id) => !!l.done || !!(l.sub || {})[id];
+  const nextId = (steps.find((st) => !has(st.id)) || {}).id;
+  let html = "", g = -1;
+  steps.forEach((st) => {
+    const u = STEP_UI[st.id] || { short: st.label, icon: "circle", g: 1 };
+    if (u.g !== g) { g = u.g; html += `<p class="glabel">${STEP_GROUPS[g]}</p>`; }
+    const key = `${i}:${st.id}`;
+    const showHint = st.id === nextId || peek === key;
+    const right = st.id === nextId ? "" : `<button class="tipbtn ${peek === key ? "on" : ""}" data-act="peek" data-id="${key}" aria-label="Dica: ${esc(st.label)}">${ic("info")}</button>`;
+    html += row({ k: "sub", i, id: st.id, done: has(st.id), title: u.short, icon: u.icon, cls: `sub ${st.id === nextId ? "next" : ""}`, right,
+      hint: showHint ? `<span class="full">${esc(st.label)}.</span> ${esc(st.hint)}` : "" });
+  });
+  return `<div class="steps">${html}</div>`;
+}
+
 function lessonCard() {
   const cur = S.cur.module;
-  const stage = stageOf(cur);
   const L = lessonsOf(cur);
   const p = modProgress(cur);
   const text = textStage(cur);
@@ -425,46 +556,58 @@ function lessonCard() {
   const note = C.MODULE_NOTES[cur] || "";
   const rows = L.map((l, i) => {
     const title = l.t || `Aula ${i + 1}`;
-    if (!text) return row({ k: "lesson", i, done: lessonDone(l), title, extra: l.done ? `<small class="when">feito ${relDate(l.done)}</small>` : "" });
+    const doneTxt = l.done ? `Feito ${relDate(l.done)}` : "";
+    if (!text) return row({ k: "lesson", i, done: lessonDone(l), title, hint: doneTxt, cls: "tl" });
     const has = (id) => !!l.done || !!(l.sub || {})[id];
     const k = steps.filter((st) => has(st.id)).length;
     const open = isOpen(cur, i);
-    const right = `<span class="acts"><span class="frac">${k}/${steps.length}</span><button class="mini ${open ? "on" : ""}" data-act="open" data-i="${i}" aria-label="Mostrar passos">${ICON.chev}</button></span>`;
-    let html = row({ k: "lesson", i, done: lessonDone(l), title, hint: l.done ? "" : (k ? `${k} de ${steps.length} passos feitos` : "Toque para ver os passos"), right,
-      extra: l.done ? `<small class="when">feito ${relDate(l.done)}</small>` : "", cls: "tl" });
-    if (open) {
-      html += `<div class="subs">${steps.map((st, j) => row({ k: "sub", i, id: st.id, done: has(st.id), title: `${j + 1}. ${st.label}`, hint: st.hint, cls: "sub" })).join("")}</div>`;
-    }
+    const right = `<span class="acts">${!l.done && k ? miniRing(k, steps.length) : ""}<button class="chevbtn ${open ? "on" : ""}" data-act="open" data-i="${i}" aria-expanded="${open}" aria-label="${open ? "Fechar" : "Mostrar"} os passos da ${esc(title)}">${ic("chev")}</button></span>`;
+    let html = row({ k: "lesson", i, done: lessonDone(l), title, right, cls: `tl ${open ? "isopen" : ""}`,
+      hint: l.done ? doneTxt : (k ? `${k} de ${steps.length} passos` : "") });
+    if (open) html += stepsBlock(cur, i, l, steps);
     return html;
   }).join("");
   const next = L.findIndex((l) => !lessonDone(l));
+  const coach = (!tipSeen() || showTip) ? `<div class="coach">${ic("sparkle")}<div><p>${text
+    ? "Cada aula só fica <b>verde</b> quando todos os passos estiverem feitos. Toque na aula para abrir os passos; arraste a linha para a direita para marcar a aula inteira."
+    : "Toque na bolinha, arraste a linha para a direita ou deslize o dedo sobre as bolinhas para marcar várias de uma vez."}</p>
+    <button class="textbtn" data-act="tipok">Entendi</button></div></div>` : "";
   return `
-  <section class="card">
+  <section class="card lessons">
     <div class="cardhead">
-      <div><h3>Módulo ${cur} · aulas</h3><p class="muted">${p.total - p.done === 0 ? "Todas as aulas concluídas" : `Próxima: ${esc(L[next].t || `Aula ${next + 1}`)}`}</p></div>
-      <span class="count">${p.done}/${p.total}</span>
+      <div><h3>Aulas do módulo ${cur}</h3><p class="sub">${p.total === 0 ? "Este módulo não tem aulas" : p.total - p.done === 0 ? "Todas as aulas concluídas" : `Próxima: ${esc(L[next].t || `Aula ${next + 1}`)}`}</p></div>
+      <span class="count ${p.total && p.done === p.total ? "ok" : ""}">${p.done}/${p.total}</span>
+      <button class="iconbtn" data-act="tip" aria-label="Como marcar">${ic("help")}</button>
     </div>
-    ${bar(p.total ? (p.done / p.total) * 100 : 0, p.done === p.total ? "ok" : "")}
-    ${isConfirmed(cur) ? "" : `<p class="note">⚠️ ${p.total} aulas é uma estimativa. Confira no portal e acerte em ✏️ Editar aulas ou em Ajustes → Aulas por módulo.</p>`}
-    ${note ? `<p class="note">💡 ${esc(note)}</p>` : ""}
-    <p class="tip">${text ? "Cada aula só fica verde quando todos os passos dela estiverem feitos. Toque na aula para abrir os passos; arraste a linha para a direita para marcar a aula inteira." : "Toque, arraste a linha para a direita ou deslize o dedo sobre as bolinhas para marcar várias."}</p>
-    <div class="list">${rows}</div>
+    ${coach}
+    ${isConfirmed(cur) ? "" : `<p class="band">${ic("info")}<span>${p.total} aulas é uma estimativa. Confira no portal e ajuste em Editar aulas ou em Ajustes → Aulas por módulo.</span></p>`}
+    ${note ? `<p class="band">${ic("info")}<span>${esc(note)}</span></p>` : ""}
+    <div class="group">${rows}</div>
     <div class="cardfoot">
-      <button class="chip" data-act="addlesson">＋ Aula</button>
-      <button class="chip" data-act="edit">✏️ Editar aulas</button>
+      <button class="textbtn" data-act="addlesson">${ic("plus")}Aula</button>
+      <button class="textbtn" data-act="edit">${ic("edit")}Editar aulas</button>
     </div>
     ${modComplete(cur) ? slider(cur === C.LAST_MODULE ? "Deslize para concluir o curso" : `Deslize para concluir o módulo ${cur}`) : ""}
   </section>`;
 }
 
-function phaseStrip(clickable = true) {
+function stagePct(st) {
+  if (S.cur.module > st.to) return 100;
+  let a = 0, t = 0;
+  for (let n = st.from; n <= st.to; n++) { const p = modProgress(n); a += p.done; t += p.total; }
+  return t ? (a / t) * 100 : 0;
+}
+
+function journey() {
   const cur = stageOf(S.cur.module);
-  return `<div class="phases">${C.STAGES.map((st) => {
-    const done = S.cur.module > st.to || metric("modulos", st) === st.to - st.from + 1;
-    const now = st.n === cur.n;
-    return `<button class="ph ${now ? "now" : ""} ${done && !now ? "ok" : ""}" style="--c1:${st.color}" ${clickable ? `data-act="tab" data-id="method"` : ""}>
-      <span>${done && !now ? "✅" : st.emoji}</span><b>${esc(st.name)}</b><small>Mód. ${st.from}–${st.to}</small></button>`;
-  }).join("")}</div>`;
+  const nx = C.STAGES.find((s) => s.n === cur.n + 1);
+  return `<button class="journey" data-act="tab" data-id="method" aria-label="Ver as 5 fases do curso">
+    <span class="segs">${C.STAGES.map((st) => {
+      const pct = st.n < cur.n ? 100 : st.n > cur.n ? 0 : stagePct(st);
+      return `<i class="${st.n === cur.n ? "now" : ""}" title="${esc(st.name)}"><u style="width:${pct}%"></u></i>`;
+    }).join("")}</span>
+    <span class="jl"><span>Fase ${cur.n} de 5</span>${nx ? `<span>Depois: <b>${esc(nx.name)}</b> ${ic("right")}</span>` : `<span>Fase final ${ic("right")}</span>`}</span>
+  </button>`;
 }
 
 function renderToday() {
@@ -483,47 +626,47 @@ function renderToday() {
   if (isToday && S.days[yest] && dayActive(S.days[yest])) {
     const yd = S.days[yest];
     const miss = dailyItemsForDay(yd).filter((i) => !itemDone(i, yd));
-    if (miss.length) pend = `<p class="pend">Ontem ficou faltando: ${miss.map((m) => esc(m.label)).join(", ")}.</p>`;
+    if (miss.length) pend = `<p class="band">${ic("info")}<span>Ontem ficou faltando: ${miss.map((m) => esc(m.label)).join(", ")}.</span></p>`;
   }
   const dailyDone = items.filter((i) => itemDone(i, day)).length;
 
   return `
-  <header class="top">
-    <div><h1>Olá, ${esc(firstName(session.name))} 👋</h1><p>${cap(DIAS[now.getDay()])}, ${now.getDate()} de ${MESES[now.getMonth()]}</p></div>
-    <div class="streak" title="Dias seguidos estudando">🔥 <b>${sk}</b></div>
-  </header>
+  ${top(`Olá, ${esc(firstName(session.name))}`, `${cap(DIAS[now.getDay()])}, ${now.getDate()} de ${MESES[now.getMonth()]}`,
+    `<div class="topr">${sk >= 1 ? `<span class="streak" title="Dias seguidos estudando">${ic("flame")}<b>${sk}</b></span>` : ""}<button class="avbtn" data-act="tab" data-id="settings" aria-label="Perfil de ${esc(session.name)}">${avatar()}</button></div>`)}
 
-  <section class="hero" style="--c1:${stage.color};--c2:${stage.color2}">
+  <section class="hero" style="${tint(stage)}">
+    <span class="wm">${phIcon(stage)}</span>
     <div class="herotxt">
-      <small>Onde você parou · Etapa ${stage.n}</small>
-      <h2 class="phase">${stage.emoji} ${esc(stage.name)}</h2>
+      <p class="phase-name">${phIcon(stage)}<b>${esc(stage.name)}</b><span>Etapa ${stage.n}</span></p>
       <p class="big">Módulo ${cur} <span>de ${C.LAST_MODULE}</span></p>
+      <p class="last">${last ? `Último estudo: <b>${relDate(last.date)}</b>${last.text ? ` · ${esc(last.text)}` : ""}` : "Nada registrado ainda. Vamos começar!"}</p>
     </div>
-    ${ring(p.total ? (p.done / p.total) * 100 : 0, `${p.done}/${p.total}`, "aulas")}
-    <p class="muted">${last ? `Último estudo: <b>${relDate(last.date)}</b>${last.text ? ` — ${esc(last.text)}` : ""}` : "Você ainda não registrou nada. Vamos começar! 🚀"}</p>
-    ${pend}
+    ${ring(p.total ? (p.done / p.total) * 100 : 0, `${p.done}/${p.total}`, "aulas", "hero")}
+    ${journey()}
   </section>
-  ${phaseStrip()}
 
-  ${lessonCard()}
-
+  <div class="cols">
+  <div>${lessonCard()}</div>
+  <div>
   <section class="card">
-    <div class="cardhead"><h3>Rotina ${isToday ? "de hoje" : `de ${relDate(viewDate)}`}</h3><span class="count">${dailyDone}/${items.length}</span></div>
+    <div class="cardhead"><div><h3>Rotina ${isToday ? "de hoje" : `de ${relDate(viewDate)}`}</h3><p class="sub">${esc(stage.name)} · o que repetir todo dia</p></div><span class="count ${items.length && dailyDone === items.length ? "ok" : ""}">${dailyDone}/${items.length}</span></div>
     <div class="datenav">
-      <button class="chip" data-act="date" data-n="-1" aria-label="dia anterior">◀</button>
+      <button class="iconbtn" data-act="date" data-n="-1" aria-label="Dia anterior">${ic("left")}</button>
       <span>${isToday ? "Hoje" : cap(`${DIAS[parseDate(viewDate).getDay()]}, ${br(viewDate)}`)}</span>
-      <button class="chip" data-act="date" data-n="1" ${isToday ? "disabled" : ""} aria-label="próximo dia">▶</button>
+      <button class="iconbtn" data-act="date" data-n="1" ${isToday ? "disabled" : ""} aria-label="Próximo dia">${ic("right")}</button>
     </div>
-    ${bar(items.length ? (dailyDone / items.length) * 100 : 0, dailyDone === items.length ? "ok" : "")}
-    <div class="list">
+    ${pend}
+    <div class="group">
       ${items.map((it) => it.type === "check"
-        ? row({ k: "daily", id: it.id, done: !!day.checks[it.id], title: it.label, hint: it.hint })
+        ? row({ k: "daily", id: it.id, done: !!day.checks[it.id], title: it.label, icon: DAILY_ICON[it.id], hint: esc(it.hint) })
         : numRow(it, day)).join("")}
     </div>
     <label class="notelabel">Anotação do dia
       <textarea data-field="note" rows="2" placeholder="Ex.: texto difícil, série que assisti…">${esc(day.note)}</textarea>
     </label>
   </section>
+  </div>
+  </div>
   ${editing ? editSheet() : ""}`;
 }
 
@@ -534,7 +677,7 @@ function editSheet() {
   <div class="sheet" role="dialog" aria-label="Editar aulas do módulo ${n}">
     <div class="grab"></div>
     <h3>Aulas do módulo ${n}</h3>
-    <p class="muted">Cole aqui os títulos das aulas como aparecem no portal, <b>uma por linha</b>. O app usa a lista para você marcar uma a uma. As aulas já marcadas continuam marcadas, na mesma ordem.</p>
+    <p class="sub">Cole os títulos das aulas como aparecem no portal, <b>uma por linha</b>. As aulas já marcadas continuam marcadas, na mesma ordem.</p>
     <textarea id="ed-titles" rows="9" placeholder="Aula 01 - Comece aqui&#10;Aula 02 - …">${has ? esc(L.map((l) => l.t).join("\n")) : ""}</textarea>
     <label class="notelabel">Ou só informe a quantidade de aulas
       <input id="ed-count" type="number" inputmode="numeric" min="1" max="200" value="${L.length}">
@@ -549,68 +692,110 @@ function renderProgress() {
   const ankiTotal = metric("frasesTotal", cur);
   const marTotal = metric("marHTotal", cur);
   const marDays = Object.values(S.days).filter((d) => Number((d.vals || {}).mar || 0) > 0).length;
+  const sk = streak();
   let aulasFeitas = 0, aulasTotal = 0;
   for (let n = 1; n <= C.LAST_MODULE; n++) { const p = modProgress(n); aulasFeitas += p.done; aulasTotal += p.total; }
+  const pctAll = aulasTotal ? (aulasFeitas / aulasTotal) * 100 : 0;
 
-  const stageCards = C.STAGES.map((st) => {
-    const done = metric("modulos", st);
-    const total = st.to - st.from + 1;
-    let al = 0, at = 0;
-    for (let n = st.from; n <= st.to; n++) { const p = modProgress(n); al += p.done; at += p.total; }
-    const state = done === total ? "ok" : st.n === cur.n ? "now" : S.cur.module > st.to ? "ok" : "";
-    const goals = st.n === cur.n || done > 0 ? (C.GOALS[st.n] || []) : [];
-    return `<div class="card stage ${state}" style="--c1:${st.color}">
-      <div class="cardhead"><h3 class="phase">${state === "ok" ? "✅" : st.emoji} ${esc(st.name)}</h3><span class="count">${done}/${total} mód.</span></div>
-      <p class="muted">Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${st.months} · ${al}/${at} aulas${st.vocab ? ` · ~${st.vocab.toLocaleString("pt-BR")} palavras` : ""}</p>
-      ${bar(at ? (al / at) * 100 : 0, state === "ok" ? "ok" : "")}
-      ${st.n === cur.n ? `<p class="muted">${esc(st.resumo)}</p>` : ""}
-      ${goals.filter((g) => g.m !== "modulos").map((g) => {
-        const v = metric(g.m, st);
-        const ok = v >= g.t * 0.98;
-        return `<div class="goal ${ok ? "ok" : ""}"><span>${ok ? "✅" : "▫️"} ${esc(g.label)}</span><b>${fmtNum(v)}${g.unit || ""} / ${g.t}${g.unit || ""}</b></div>${bar((v / g.t) * 100, ok ? "ok" : "")}`;
-      }).join("")}
-    </div>`;
+  const tile = (icon, val, label, sub, pct, key) => `<div class="tile">
+    <span class="tlab">${ic(icon)}${label}</span><b>${val}</b><small>${sub}</small>${pct != null ? bar(pct, "", key) : ""}</div>`;
+
+  const timeline = C.STAGES.map((st) => {
+    let al = 0, at = 0, mods = 0;
+    for (let n = st.from; n <= st.to; n++) { const p = modProgress(n); al += p.done; at += p.total; if (p.total) mods++; }
+    const past = S.cur.module > st.to || (at > 0 && al === at);
+    const now = st.n === cur.n;
+    const state = now ? "now" : past ? "ok" : "";
+    const goals = (C.GOALS[st.n] || []).filter((g) => g.m !== "modulos");
+    return `<details class="tl-item tint ${state}" style="${tint(st)}" ${now ? "open" : ""}>
+      <summary>
+        <span class="node">${past && !now ? ic("check") : phIcon(st)}</span>
+        <span class="tl-main">
+          <span class="tl-head"><b class="phase">${esc(st.name)}</b><span class="tl-meta">${al}/${at} aulas</span></span>
+          <small>Etapa ${st.n} · ${mods} módulos (${st.from}–${st.to}) · ${st.months}</small>
+          ${bar(at ? (al / at) * 100 : 0, past ? "ok" : "", "st" + st.n)}
+        </span>
+      </summary>
+      <div class="tl-body">
+        ${now ? `<span class="here">Você está aqui</span>` : ""}
+        <p class="sub">${esc(st.resumo)}${st.vocab ? ` Vocabulário ao fim da fase: ~${st.vocab.toLocaleString("pt-BR")} palavras.` : ""}</p>
+        ${goals.map((g) => {
+          const v = metric(g.m, st);
+          const ok = v >= g.t * 0.98;
+          return `<div class="goal ${ok ? "ok" : ""}">${ic(ok ? "checkc" : "circle")}<span>${esc(g.label)}</span><b>${fmtNum(v)}${g.unit || ""} / ${g.t}${g.unit || ""}</b></div>${bar((v / g.t) * 100, ok ? "ok" : "", `g${st.n}${g.m}`)}`;
+        }).join("")}
+      </div>
+    </details>`;
   }).join("");
 
   return `
-  <header class="top"><div><h1>Progresso</h1><p>${esc(session.name)}</p></div></header>
-  <section class="card overview">
-    ${ring(aulasTotal ? (aulasFeitas / aulasTotal) * 100 : 0, `${aulasFeitas}`, `de ${aulasTotal} aulas`)}
-    <div class="goal"><span>🃏 Frases no Anki (registradas)</span><b>${fmtNum(ankiTotal)} / ${C.ANKI_TARGET}</b></div>${bar((ankiTotal / C.ANKI_TARGET) * 100)}
-    <div class="goal"><span>🌊 Horas de Mar (referência)</span><b>${fmtNum(marTotal)}h / 2000h</b></div>${bar((marTotal / 2000) * 100)}
-    <div class="goal"><span>📅 Dias com Mar</span><b>${marDays}</b></div>
-    <div class="goal"><span>🔥 Sequência atual</span><b>${streak()} dia(s)</b></div>
+  ${top("Progresso", esc(session.name))}
+  <section class="card overview" style="${tint(cur)}">
+    ${ring(pctAll, `${Math.round(pctAll)}%`, "do curso", "all")}
+    <div><p class="over">Aulas concluídas</p><p class="bignum">${aulasFeitas} <span>de ${aulasTotal}</span></p><p class="sub">${esc(cur.name)} · Módulo ${S.cur.module} de ${C.LAST_MODULE}</p></div>
   </section>
-  ${stageCards}`;
+  <div class="tiles">
+    ${tile("cards", fmtNum(ankiTotal), "Frases no Anki", `meta ${C.ANKI_TARGET.toLocaleString("pt-BR")}`, (ankiTotal / C.ANKI_TARGET) * 100, "anki")}
+    ${tile("waves", `${fmtNum(marTotal)}<i>h</i>`, "Horas de Mar", "referência 2.000 h", (marTotal / 2000) * 100, "mar")}
+    ${tile("history", marDays, "Dias com Mar", marDays === 1 ? "dia registrado" : "dias registrados", null)}
+    ${tile("flame", sk, "Sequência", sk === 1 ? "dia seguido" : "dias seguidos", null)}
+  </div>
+  <h2 class="sect">Jornada</h2>
+  <section class="card timeline">${timeline}</section>`;
+}
+
+function readerView() {
+  const M = window.METHOD;
+  const [type, id] = reading.split(":");
+  let over = "", title = "", lead = "", body = "", style = "";
+  if (type === "stage" && id === "6") {
+    over = "Etapa 6 · opcional"; title = "Escrita e fala"; body = M.STAGE6;
+  } else if (type === "stage") {
+    const st = C.STAGES.find((s) => s.n === Number(id));
+    let aulas = 0; for (let n = st.from; n <= st.to; n++) aulas += lessonsOf(n).length;
+    over = `Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${aulas} aulas · ${st.months}`;
+    title = `${phIcon(st)}${esc(st.name)}`; lead = esc(st.resumo); body = M.STAGE_TEXT[st.n] || ""; style = tint(st);
+  } else {
+    const x = M.METHOD.find((m) => m.id === id);
+    over = "Método Mairo Vergara"; title = `${ic(METHOD_ICON[x.id] || "method")}${esc(x.title)}`; lead = esc(x.summary); body = x.html;
+  }
+  return `<div class="reader tint" style="${style}">
+    <button class="back" data-act="read" data-id="">${ic("left")}Método</button>
+    <p class="over">${over}</p>
+    <h1 class="rtitle">${title}</h1>
+    ${lead ? `<p class="rlead">${lead}</p>` : ""}
+    <article class="prose">${body}</article>
+  </div>`;
 }
 
 function renderMethod() {
+  if (reading) return readerView();
   const M = window.METHOD;
   const cur = stageOf(S.cur.module);
-  return `
-  <header class="top"><div><h1>Método</h1><p>Curso Mairo Vergara 5.0</p></div></header>
-  ${phaseStrip(false)}
-  <section class="card prose">
-    <h3>O curso em 5 fases</h3>
-    ${M.COURSE_INTRO}
-    ${C.STAGES.map((st) => {
-      let aulas = 0; for (let n = st.from; n <= st.to; n++) aulas += lessonsOf(n).length;
-      return `<details class="phasebox" style="--c1:${st.color}" ${st.n === cur.n ? "open" : ""}>
-        <summary><span class="phase">${st.emoji} ${esc(st.name)}</span><small>Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${aulas} aulas · ${st.months}</small></summary>
-        <p><b>${esc(st.resumo)}</b></p>${M.STAGE_TEXT[st.n] || ""}
-      </details>`;
-    }).join("")}
-    ${M.STAGE6}
-  </section>
-  <section class="card prose">
-    <h3>Método Mairo Vergara</h3>
-    <p class="muted">As fases do estudo de cada texto aparecem nos passos de cada aula: <b>Desvendar</b> (linha a linha), <b>Praticar</b> (ler + ouvir) e <b>Dominar</b> (só áudio).</p>
-    ${M.METHOD.map((x) => `<details class="mbox" id="m-${x.id}">
-      <summary><span>${x.icon}</span><b>${esc(x.title)}</b></summary>
-      <p class="resumo"><b>Resumo:</b> ${esc(x.summary)}</p>
-      ${x.html}
-    </details>`).join("")}
-  </section>`;
+  const seg = `<div class="seg" role="tablist">
+    <button role="tab" class="${methodTab === "course" ? "on" : ""}" aria-selected="${methodTab === "course"}" data-act="mtab" data-id="course">O curso</button>
+    <button role="tab" class="${methodTab === "method" ? "on" : ""}" aria-selected="${methodTab === "method"}" data-act="mtab" data-id="method">O método</button>
+  </div>`;
+  const nav = (attrs, iconHtml, title, sub, badge = "", cls = "") => `<button class="navrow ${cls}" ${attrs}>
+    <span class="icbox">${iconHtml}</span><span class="txt"><b>${title}</b><small>${sub}</small></span>${badge}${ic("right", "go")}</button>`;
+  if (methodTab === "course") {
+    return `${top("Método", "Curso Mairo Vergara 5.0")}${seg}
+    <section class="card prose intro">${M.COURSE_INTRO}</section>
+    <h2 class="sect">As 5 fases</h2>
+    <div class="card group navlist">
+      ${C.STAGES.map((st) => {
+        let aulas = 0; for (let n = st.from; n <= st.to; n++) aulas += lessonsOf(n).length;
+        return `<div class="tint" style="${tint(st)}">${nav(`data-act="read" data-id="stage:${st.n}"`, phIcon(st), `<span class="phase">${esc(st.name)}</span>`,
+          `Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${aulas} aulas · ${st.months}`, st.n === cur.n ? `<span class="here">Atual</span>` : "")}</div>`;
+      }).join("")}
+      ${nav(`data-act="read" data-id="stage:6"`, ic("pen"), "Escrita e fala", "Etapa 6 · opcional, depois da fluência")}
+    </div>`;
+  }
+  return `${top("Método", "Curso Mairo Vergara 5.0")}${seg}
+    <p class="sub pad">As fases do estudo de cada texto aparecem nos passos de cada aula: <b>Desvendar</b> (linha a linha), <b>Praticar</b> (ler + ouvir) e <b>Dominar</b> (só áudio).</p>
+    <div class="card group navlist">
+      ${M.METHOD.map((x) => nav(`data-act="read" data-id="m:${x.id}"`, ic(METHOD_ICON[x.id] || "method"), esc(x.title), esc(x.summary), "", "clamp")).join("")}
+    </div>`;
 }
 
 function renderHistory() {
@@ -625,67 +810,115 @@ function renderHistory() {
     const p = dayProgress(ds);
     const active = dayActive(S.days[ds]);
     const cls = !active ? "" : p.total && p.done === p.total ? "full" : "part";
-    cells += `<button class="cal ${cls} ${ds === t ? "today" : ""}" data-act="openday" data-id="${ds}" ${ds > t ? "disabled" : ""}>${d}</button>`;
+    cells += `<button class="cal ${cls} ${ds === t ? "today" : ""}" data-act="openday" data-id="${ds}" ${ds > t ? "disabled" : ""} aria-label="${d} de ${MESES[m - 1]}${cls === "full" ? ", rotina completa" : cls === "part" ? ", parcial" : ""}">${d}</button>`;
   }
   const recent = Object.keys(S.days).filter((d) => dayActive(S.days[d])).sort().reverse().slice(0, 14);
   return `
-  <header class="top"><div><h1>Histórico</h1><p>Toque num dia para ver ou corrigir</p></div></header>
+  ${top("Histórico", "Toque num dia para ver ou corrigir")}
   <section class="card">
     <div class="cardhead">
-      <button class="chip" data-act="cal" data-n="-1" aria-label="mês anterior">◀</button>
+      <button class="iconbtn" data-act="cal" data-n="-1" aria-label="Mês anterior">${ic("left")}</button>
       <h3>${cap(MESES[m - 1])} ${y}</h3>
-      <button class="chip" data-act="cal" data-n="1" aria-label="próximo mês">▶</button>
+      <button class="iconbtn" data-act="cal" data-n="1" aria-label="Próximo mês">${ic("right")}</button>
     </div>
     <div class="calgrid">${["D","S","T","Q","Q","S","S"].map((x) => `<b>${x}</b>`).join("")}${cells}</div>
-    <p class="legend"><i class="full"></i> rotina completa <i class="part"></i> parcial</p>
+    <p class="legend"><i class="full"></i>Rotina completa <i class="part"></i>Parcial</p>
   </section>
-  <section class="card">
-    <h3>Últimos dias</h3>
-    ${recent.length ? recent.map((ds) => {
+  <h2 class="sect">Últimos dias</h2>
+  ${recent.length ? `<div class="card group navlist">${recent.map((ds) => {
       const day = S.days[ds]; const p = dayProgress(ds); const v = day.vals || {};
-      return `<button class="hist" data-act="openday" data-id="${ds}">
-        <b>${cap(relDate(ds))}</b>
-        <span>${p.done}/${p.total} itens${Number(v.mar) ? ` · Mar ${v.mar} min` : ""}${Number(v.frases) ? ` · ${v.frases} frases` : ""}</span>
-        ${day.note ? `<small>${esc(day.note)}</small>` : ""}
-      </button>`;
-    }).join("") : `<p class="muted">Nada registrado ainda.</p>`}
-  </section>`;
+      const full = p.total && p.done === p.total;
+      return `<button class="navrow" data-act="openday" data-id="${ds}">
+        <span class="icbox ${full ? "ok" : ""}">${ic(full ? "check" : "history")}</span>
+        <span class="txt"><b>${cap(relDate(ds))}</b><small>${p.done}/${p.total} itens${Number(v.mar) ? ` · Mar ${v.mar} min` : ""}${Number(v.frases) ? ` · ${v.frases} frases` : ""}${day.note ? ` · ${esc(day.note)}` : ""}</small></span>${ic("right", "go")}</button>`;
+    }).join("")}</div>` : `<section class="card empty">${ic("history")}<p>Nada registrado ainda.<br>Os dias que você estudar aparecem aqui.</p></section>`}`;
+}
+
+function countsView() {
+  return `<div class="reader">
+    <button class="back" data-act="sub" data-id="">${ic("left")}Ajustes</button>
+    <h1 class="rtitle">Aulas por módulo</h1>
+    <p class="sub">Confira no portal quantas aulas cada módulo tem. Aulas que você já marcou nunca são apagadas.</p>
+    ${C.STAGES.map((st) => `<h2 class="sect tint" style="${tint(st)}"><span class="phase">${phIcon(st)}${esc(st.name)}</span><small>módulos ${st.from}–${st.to}</small></h2>
+      <div class="card group">${Array.from({ length: st.to - st.from + 1 }, (_, k) => {
+        const n = st.from + k, v = lessonsOf(n).length;
+        return `<div class="setrow cnt"><span class="txt"><b>Módulo ${n}</b>${isConfirmed(n) ? "" : `<small class="est">estimado</small>`}</span>
+          <div class="stepper sm">
+            <button class="stp" data-act="cnt" data-id="${n}" data-n="-1" aria-label="Menos uma aula no módulo ${n}" ${v <= 0 ? "disabled" : ""}>${ic("minus")}</button>
+            <input type="number" inputmode="numeric" min="0" max="200" value="${v}" data-field="count:${n}" aria-label="Aulas do módulo ${n}">
+            <button class="stp" data-act="cnt" data-id="${n}" data-n="1" aria-label="Mais uma aula no módulo ${n}">${ic("plus")}</button>
+          </div></div>`;
+      }).join("")}</div>`).join("")}
+  </div>`;
 }
 
 function renderSettings() {
+  if (settingsSub === "counts") return countsView();
+  const st = stageOf(S.cur.module);
   const opts = [];
   for (let n = 1; n <= C.LAST_MODULE; n++) if (hasLessons(n)) opts.push(`<option value="${n}" ${n === S.cur.module ? "selected" : ""}>${stageOf(n).name} — Módulo ${n} (${lessonsOf(n).length} aulas)</option>`);
+  let total = 0; for (let n = 1; n <= C.LAST_MODULE; n++) total += lessonsOf(n).length;
+  const cloudMode = session.mode === "cloud";
   return `
-  <header class="top"><div><h1>Ajustes</h1><p>${esc(session.name)} · ${session.mode === "cloud" ? "☁️ sincronizado na nuvem" : "📱 modo local (só neste aparelho)"}</p></div></header>
-  <section class="card">
-    <h3>Módulo atual</h3>
-    <p class="muted">Use se precisar corrigir onde você está (não apaga nada registrado).</p>
-    <select data-field="module">${opts.join("")}</select>
+  ${top("Ajustes", "")}
+  <section class="card profile" style="${tint(st)}">
+    ${avatar("lg")}
+    <div><b>${esc(session.name)}</b><small>${ic(cloudMode ? "cloud" : "phone")}${cloudMode ? "Sincronizado na nuvem" : "Modo local (só neste aparelho)"}</small></div>
   </section>
-  <section class="card">
-    <h3>Aulas por módulo</h3>
-    <p class="muted">Confira no portal quantas aulas cada módulo tem e ajuste aqui. Os marcados com “estimado” ainda não foram confirmados. Aulas que você já marcou nunca são apagadas.</p>
-    ${C.STAGES.map((st) => `<details ${st.n === stageOf(S.cur.module).n ? "open" : ""}><summary>${st.emoji} ${esc(st.name)} <small>· módulos ${st.from}–${st.to}</small></summary><div class="countgrid">${
-      Array.from({ length: st.to - st.from + 1 }, (_, k) => { const n = st.from + k; return `<label class="${isConfirmed(n) ? "" : "est"}"><span>Módulo ${n}${isConfirmed(n) ? "" : " <i>estimado</i>"}</span><input type="number" inputmode="numeric" min="1" max="200" value="${lessonsOf(n).length}" min="0" data-field="count:${n}"></label>`; }).join("")
-    }</div></details>`).join("")}
-  </section>
-  <section class="card">
-    <h3>Backup</h3>
-    <p class="muted">Baixa um arquivo com todos os seus registros.</p>
-    <button class="secondary" data-act="export">Exportar meus dados</button>
-    <label class="secondary filebtn">Importar backup<input type="file" accept="application/json" data-field="import" hidden></label>
-  </section>
-  <section class="card">
-    <h3>Como funciona</h3>
-    <p class="muted">Cada módulo tem várias aulas. Nas etapas 1 e 2, cada aula tem 7 passos (áudio, vídeo, linha a linha, texto + áudio, só áudio, Playlist e Anki) e só fica verde com todos feitos. O curso tem 314 aulas; ajuste a quantidade de cada módulo em “Aulas por módulo”, acima.</p>
-  </section>
-  <button class="secondary danger" data-act="logout">${session.mode === "cloud" ? "Sair da conta" : "Trocar de perfil"}</button>`;
+
+  <p class="glabel">Estudo</p>
+  <div class="card group">
+    <label class="setrow">
+      <span class="icbox">${ic("pin")}</span>
+      <span class="txt"><b>Módulo atual</b><small>${esc(st.name)} — Módulo ${S.cur.module}</small></span>${ic("right", "go")}
+      <select class="cover" data-field="module" aria-label="Módulo atual">${opts.join("")}</select>
+    </label>
+    <button class="setrow" data-act="sub" data-id="counts">
+      <span class="icbox">${ic("list")}</span>
+      <span class="txt"><b>Aulas por módulo</b><small>${total} aulas em ${C.LAST_MODULE} módulos</small></span>${ic("right", "go")}
+    </button>
+  </div>
+  <p class="foot">Use “Módulo atual” se precisar corrigir onde você está. Nada do que foi registrado é apagado.</p>
+
+  <p class="glabel">Dados</p>
+  <div class="card group">
+    <button class="setrow" data-act="export"><span class="icbox">${ic("download")}</span><span class="txt"><b>Exportar meus dados</b></span></button>
+    <label class="setrow"><span class="icbox">${ic("upload")}</span><span class="txt"><b>Importar backup</b></span><input type="file" accept="application/json" data-field="import" hidden></label>
+  </div>
+  <p class="foot">O backup é um arquivo com todos os seus registros.</p>
+
+  <p class="glabel">Sobre</p>
+  <div class="card group">
+    <button class="setrow" data-act="tab" data-id="method"><span class="icbox">${ic("method")}</span><span class="txt"><b>Como funciona o método</b></span>${ic("right", "go")}</button>
+  </div>
+  <p class="foot">Cada módulo tem várias aulas. Na Fundação e na Mineração, cada aula tem os passos do estudo do texto (áudio, vídeo, Desvendar, Praticar, Dominar, Playlist e, na Fundação, Anki) e só fica verde com todos feitos.</p>
+
+  <p class="glabel">Conta</p>
+  <div class="card group">
+    <button class="setrow ${cloudMode ? "danger" : ""}" data-act="logout"><span class="icbox">${ic(cloudMode ? "logout" : "users")}</span><span class="txt"><b>${cloudMode ? "Sair da conta" : "Trocar de perfil"}</b></span></button>
+  </div>`;
+}
+
+function celebrateView() {
+  const st = C.STAGES.find((s) => s.n === celebrate);
+  if (!st) return "";
+  return `<div class="celebrate tint" style="${tint(st)}" role="dialog" aria-label="Nova fase: ${esc(st.name)}">
+    <div class="cbox">
+      <span class="cicon">${phIcon(st)}</span>
+      <p class="over">Nova fase · Etapa ${st.n}</p>
+      <h2>Bem-vindo à fase ${esc(st.name)}</h2>
+      <p>${esc(st.resumo)}</p>
+      <p class="meta">Módulos ${st.from}–${st.to} · ${st.months}</p>
+      <button class="primary" data-act="celebok">Começar</button>
+    </div>
+  </div>`;
 }
 
 function shell(inner) {
   const tabs = [["today", "Hoje"], ["progress", "Progresso"], ["method", "Método"], ["history", "Histórico"], ["settings", "Ajustes"]];
-  return `<main>${inner}</main>
-  <nav>${tabs.map(([id, lb]) => `<button class="${view === id ? "on" : ""}" data-act="tab" data-id="${id}">${ICON[id]}<span>${lb}</span></button>`).join("")}</nav>`;
+  return `<main class="v-${view}">${inner}</main>
+  <nav><div>${tabs.map(([id, lb]) => `<button class="${view === id ? "on" : ""}" data-act="tab" data-id="${id}" ${view === id ? 'aria-current="page"' : ""}><span class="pill">${ICON[id]}</span><span>${lb}</span></button>`).join("")}</div></nav>
+  ${celebrate ? celebrateView() : ""}`;
 }
 
 function render() {
@@ -693,9 +926,16 @@ function render() {
   const fn = { today: renderToday, progress: renderProgress, method: renderMethod, history: renderHistory, settings: renderSettings }[view];
   const keep = window.scrollY;
   const kept = [...document.querySelectorAll(".sheet textarea, .sheet input")].map((e) => e.value);
+  document.documentElement.style.cssText = tint(stageOf(S.cur.module));
   $app.innerHTML = shell(fn());
   [...document.querySelectorAll(".sheet textarea, .sheet input")].forEach((e, i) => { if (kept[i] != null) e.value = kept[i]; });
   window.scrollTo(0, keep);
+  // anima anéis e barras do valor anterior até o novo
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $app.querySelectorAll("[data-to]").forEach((e) => { e.style.strokeDashoffset = e.dataset.to; });
+    $app.querySelectorAll("[data-w]").forEach((e) => { e.style.width = e.dataset.w + "%"; });
+  }));
+  if ($app.querySelector(".ring.pop")) buzz([15, 30, 15]);
 }
 
 /* ───────────────────────── entrada (perfil / login) ───────────────────────── */
@@ -709,24 +949,29 @@ function startSession(sess, state) {
   render();
 }
 
-function renderProfiles() {
-  $app.innerHTML = `<main class="center">
-    <img class="logo" src="icons/logo.png" alt="" width="96" height="96">
+function entryHead(sub) {
+  return `<img class="logo" src="icons/logo.png" alt="" width="88" height="88">
     <h1>Diário Vergara 5.0</h1>
-    <p class="muted">Quem vai estudar agora?</p>
-    ${C.PROFILES.map((p, i) => `<button class="primary" data-profile="${i}">${esc(p)}</button>`).join("")}
-    <p class="muted small">Modo local: os dados ficam salvos só neste aparelho. Para sincronizar, configure o Firebase (veja o README).</p>
+    <p class="sub">${sub}</p>
+    <div class="entry-phases">${C.STAGES.map((st) => `<span class="tint" style="${tint(st)}">${phIcon(st)}${esc(st.name)}</span>`).join("")}</div>`;
+}
+
+const profileBtn = (p, i, attr) => `<button class="pcard" ${attr}="${i}"><span class="avatar">${esc(p.charAt(0))}</span><b>${esc(p)}</b>${ic("right", "go")}</button>`;
+
+function renderProfiles() {
+  document.documentElement.style.cssText = "";
+  $app.innerHTML = `<main class="center">
+    ${entryHead("Quem vai estudar agora?")}
+    <div class="plist">${C.PROFILES.map((p, i) => profileBtn(p, i, "data-profile")).join("")}</div>
+    <p class="foot">Modo local: os dados ficam salvos só neste aparelho. Para sincronizar, configure o Firebase (veja o README).</p>
   </main>`;
 }
 
 function renderLogin(msg = "", pickName = false) {
+  document.documentElement.style.cssText = "";
   $app.innerHTML = `<main class="center">
-    <img class="logo" src="icons/logo.png" alt="" width="96" height="96">
-    <h1>Diário Vergara 5.0</h1>
-    ${pickName ? `
-      <p class="muted">Primeiro acesso: quem é você?</p>
-      ${C.PROFILES.map((p, i) => `<button class="primary" data-pickname="${i}">${esc(p)}</button>`).join("")}
-    ` : `
+    ${entryHead(pickName ? "Primeiro acesso: quem é você?" : "Entre para continuar de onde parou")}
+    ${pickName ? `<div class="plist">${C.PROFILES.map((p, i) => profileBtn(p, i, "data-pickname")).join("")}</div>` : `
       <form id="login">
         <input type="email" name="email" placeholder="E-mail" autocomplete="username" required>
         <input type="password" name="password" placeholder="Senha (mín. 6 caracteres)" autocomplete="current-password" minlength="6" required>
@@ -902,13 +1147,7 @@ document.addEventListener("change", (e) => {
   if (!el || !S) return;
   const f = el.dataset.field;
   if (f === "note") update((s) => { ensureDay(viewDate).note = el.value; });
-  else if (f.startsWith("count:")) {
-    const n = Number(f.slice(6));
-    const want = Math.max(0, Math.min(200, Math.floor(Number(el.value) || 0)));
-    let got = want;
-    update((s) => { const m = ensureMod(n); got = resizeLessons(m, want); m.confirmed = true; });
-    toast(got === want ? `Módulo ${n}: ${got} aulas ✅` : `Módulo ${n}: ficou com ${got} (há aulas marcadas além de ${want})`);
-  }
+  else if (f.startsWith("count:")) setCount(Number(f.slice(6)), Number(el.value));
   else if (f === "module") update((s) => { s.cur.module = Number(el.value); toast(`Agora no módulo ${el.value}`); });
   else if (f === "import") {
     const file = el.files[0]; if (!file) return;
