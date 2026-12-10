@@ -178,10 +178,11 @@ function metric(name, stage) {
 }
 
 function streak() {
+  const A = activeSet();
   let d = todayStr();
-  if (!dayActive(S.days[d])) d = addDays(d, -1);
+  if (!A.has(d)) d = addDays(d, -1);
   let n = 0;
-  while (dayActive(S.days[d])) { n++; d = addDays(d, -1); }
+  while (A.has(d)) { n++; d = addDays(d, -1); }
   return n;
 }
 
@@ -224,7 +225,11 @@ function persist() {
   }, 300);
   if (session.mode === "local") localStore.save(session.id, S);
 }
-function update(fn) { fn(S); persist(); render(); }
+function update(fn) {
+  const before = snap();
+  fn(S); persist(); render();
+  reward(before, snap());
+}
 
 /* ───────────────────────── nuvem (Firebase) ───────────────────────── */
 const FB = "https://www.gstatic.com/firebasejs/10.12.2/";
@@ -294,6 +299,7 @@ function advance() {
       if (!confirm(msg)) { render(); return; }
     }
   }
+  advancing = true;
   update((s) => {
     const m = ensureMod(cur);
     m.done = todayStr();
@@ -302,11 +308,12 @@ function advance() {
     while (nx < C.LAST_MODULE && !hasLessons(nx)) { ensureMod(nx).done = todayStr(); nx++; }
     s.cur.module = nx;
   });
+  advancing = false;
   buzz([20, 40, 20]);
   const next = stageOf(S.cur.module);
-  if (next.n !== stage.n) { celebrate = next.n; render(); burst([next.color, PH[next.n].ink, next.color2, "#fbbf24", "#ffffff"]); }
+  if (next.n !== stage.n || celebrate) { /* a tela de comemoração já apareceu */ }
   else if (cur === C.LAST_MODULE) { toast("Último módulo concluído! 🎉"); burst(); }
-  else toast(`Módulo ${cur} concluído ✅`);
+  else { toast(`🏁 Módulo ${cur} concluído! +${XPV.module} XP`); burst(["#fbbf24", stage.color, "#34d399", "#ffffff"]); }
   window.scrollTo(0, 0);
 }
 
@@ -321,7 +328,10 @@ function act(name, el) {
     case "peek": peek = peek === id ? "" : id; render(); break;
     case "tip": showTip = !showTip; render(); break;
     case "tipok": try { localStorage.setItem(TIP_KEY, "1"); } catch {} showTip = false; render(); break;
-    case "celebok": celebrate = 0; render(); window.scrollTo(0, 0); break;
+    case "celebok": celebrate = null; render(); break;
+    case "badge": badgeOpen = id; render(); break;
+    case "bar": barSel = barSel === id ? "" : id; render(); break;
+    case "allbadges": allBadges = !allBadges; render(); break;
     case "cnt": setCount(Number(id), lessonsOf(Number(id)).length + Number(el.dataset.n)); buzz(8); break;
     case "add": update((s) => { const d = ensureDay(viewDate); d.vals[id] = Math.max(0, Number(d.vals[id] || 0) + Number(el.dataset.n)); }); buzz(8); break;
     case "date": viewDate = addDays(viewDate, Number(el.dataset.n)); if (viewDate > todayStr()) viewDate = todayStr(); render(); break;
@@ -375,8 +385,230 @@ function exportData() {
 async function logout() {
   if (session.mode === "cloud") await cloud.signOut();
   else { localStorage.removeItem(LS + "last"); }
-  session = null; S = null; view = "today"; reading = ""; settingsSub = ""; celebrate = 0;
+  session = null; S = null; view = "today"; reading = ""; settingsSub = ""; celebrate = null; badgeOpen = ""; lastView = "";
   if (cloud) renderLogin(); else renderProfiles();
+}
+
+/* ───────────────────────── gamificação ─────────────────────────
+   Tudo é calculado a partir dos registros (aulas, passos, rotina). Nada novo é salvo. */
+const XPV = { step: 10, lesson: 40, lessonPlain: 80, module: 150, phase: 500, check: 15, minute: 1, phrase: 3, fullDay: 25, questWork: 20, questStudy: 10, chest: 50, week: 100 };
+const TITLES = [["Beginner", "🌱"], ["Curious Mind", "🔎"], ["Good Listener", "🎧"], ["Explorer", "🧭"], ["Bookworm", "📖"], ["Sentence Miner", "⛏️"], ["Deep Diver", "🤿"], ["Wave Rider", "🏄"], ["Navigator", "⛵"], ["Storyteller", "🗣️"], ["Trailblazer", "🗺️"], ["Globetrotter", "🌍"], ["Anki Master", "🃏"], ["Golden Ear", "👂"], ["Almost Native", "🦅"], ["Fluent Speaker", "🏆"], ["Legend", "👑"]];
+const xpAt = (L) => 100 * L * (L - 1);
+function levelOf(xp) {
+  let L = 1; while (xp >= xpAt(L + 1)) L++;
+  const t = TITLES[Math.min(L, TITLES.length) - 1], nt = TITLES[Math.min(L + 1, TITLES.length) - 1];
+  return { L, title: t[0], emoji: t[1], next: nt, cur: xp - xpAt(L), need: xpAt(L + 1) - xpAt(L), toNext: xpAt(L + 1) - xp };
+}
+const fmtInt = (n) => Math.round(n).toLocaleString("pt-BR");
+
+// dias com algum estudo: rotina, passos ou aulas
+function activeSet() {
+  const s = new Set();
+  for (const [d, day] of Object.entries(S.days)) if (dayActive(day)) s.add(d);
+  for (const m of Object.values(S.mods)) for (const l of m.lessons || []) { if (l.done) s.add(l.done); for (const v of Object.values(l.sub || {})) if (v) s.add(v); }
+  return s;
+}
+function runsOf(set) {
+  const ds = [...set].sort(); let best = 0, run = 0, prev = null;
+  for (const d of ds) { run = prev && addDays(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d; }
+  return best;
+}
+const weekStart = (d) => addDays(d, -parseDate(d).getDay());
+
+function quests(d, g) {
+  const day = S.days[d];
+  const mod = day && day.module ? day.module : S.cur.module;
+  const text = textStage(mod);
+  const u = g.units[d] || 0;
+  const items = day ? dailyItemsForDay(day) : dailyItems(S.cur.module);
+  const dd = day ? items.filter((i) => itemDone(i, day)).length : 0;
+  const list = [
+    text ? { id: "work", e: "🎯", label: "Faça 3 passos de aula", v: Math.min(u, 3), t: 3, xp: XPV.questWork }
+         : { id: "work", e: "🎓", label: "Conclua 1 aula", v: Math.min(Math.floor(u / 3), 1), t: 1, xp: XPV.questWork },
+    { id: "routine", e: "✅", label: "Complete a rotina do dia", v: dd, t: items.length, xp: XPV.fullDay },
+    { id: "study", e: "🔥", label: "Estude hoje e mantenha a sequência", v: g.active.has(d) ? 1 : 0, t: 1, xp: XPV.questStudy },
+  ];
+  list.forEach((x) => { x.done = x.t > 0 && x.v >= x.t; });
+  return { list, all: list.every((x) => x.done) };
+}
+
+function game() {
+  const g = { xp: 0, byDay: {}, steps: 0, lessons: 0, mods: 0, phases: [], fullDays: 0, notes: 0, phrases: 0, marMin: 0, units: {}, totalLessons: 0 };
+  const add = (d, v) => { if (!v) return; g.xp += v; if (d) g.byDay[d] = (g.byDay[d] || 0) + v; };
+  const unit = (d, v) => { if (d) g.units[d] = (g.units[d] || 0) + v; };
+  for (let n = 1; n <= C.LAST_MODULE; n++) g.totalLessons += lessonsOf(n).length;
+  for (const [k, m] of Object.entries(S.mods)) {
+    const n = Number(k), L = m.lessons || [];
+    const text = textStage(n), steps = text ? subSteps(n) : [];
+    for (const l of L) {
+      if (text) {
+        for (const st of steps) { const d = (l.sub || {})[st.id] || l.done; if (d) { add(d, XPV.step); g.steps++; unit(d, 1); } }
+        if (l.done) add(l.done, XPV.lesson);
+      } else if (l.done) { add(l.done, XPV.lessonPlain); unit(l.done, 3); }
+      if (l.done) g.lessons++;
+    }
+    if (m.done && L.length) { add(m.done, XPV.module); g.mods++; }
+  }
+  for (const st of C.STAGES) {
+    let last = null, ok = true, any = false;
+    for (let n = st.from; n <= st.to; n++) {
+      if (!lessonsOf(n).length) continue;
+      any = true; const m = S.mods[n];
+      if (!m || !m.done) { ok = false; break; }
+      if (!last || m.done > last) last = m.done;
+    }
+    if (any && ok) { g.phases.push(st.n); add(last, XPV.phase); }
+  }
+  for (const [d, day] of Object.entries(S.days)) {
+    const ch = day.checks || {}, vals = day.vals || {};
+    const items = dailyItemsForDay({ ...day, checks: ch, vals });
+    for (const it of items) if (it.type === "check" && ch[it.id]) add(d, XPV.check);
+    const mar = Number(vals.mar || 0), fr = Number(vals.frases || 0);
+    add(d, Math.min(mar, 300) * XPV.minute); add(d, fr * XPV.phrase);
+    g.marMin += mar; g.phrases += fr;
+    if (dayActive(day) && items.length && items.every((i) => itemDone(i, { checks: ch, vals }))) { add(d, XPV.fullDay); g.fullDays++; }
+    if (day.note && day.note.trim()) g.notes++;
+  }
+  g.active = activeSet();
+  for (const d of g.active) {
+    const q = quests(d, g);
+    for (const x of q.list) if (x.done && x.id !== "routine") add(d, x.xp);
+    if (q.all) add(d, XPV.chest);
+  }
+  const weeks = {};
+  for (const d of g.active) (weeks[weekStart(d)] ||= []).push(d);
+  for (const ds of Object.values(weeks)) if (ds.length >= 5) { ds.sort(); add(ds[4], XPV.week); }
+  g.best = runsOf(g.active);
+  g.level = levelOf(g.xp);
+  return g;
+}
+
+// tier: 1 bronze · 2 prata · 3 ouro · 4 diamante
+const BADGES = [
+  { id: "step1", e: "👣", name: "Primeiro passo", desc: "Marque o primeiro passo de uma aula", tier: 1, v: (g) => g.steps + g.lessons, t: 1 },
+  { id: "l1", e: "🎓", name: "Primeira aula", desc: "Conclua 1 aula", tier: 1, v: (g) => g.lessons, t: 1 },
+  { id: "l10", e: "📚", name: "Estante cheia", desc: "Conclua 10 aulas", tier: 2, v: (g) => g.lessons, t: 10 },
+  { id: "l50", e: "🏛️", name: "Biblioteca", desc: "Conclua 50 aulas", tier: 3, v: (g) => g.lessons, t: 50 },
+  { id: "l100", e: "💯", name: "Centenário", desc: "Conclua 100 aulas", tier: 3, v: (g) => g.lessons, t: 100 },
+  { id: "lall", e: "👑", name: "Curso completo", desc: "Conclua todas as aulas do curso", tier: 4, v: (g) => g.lessons, t: (g) => g.totalLessons },
+  { id: "m1", e: "🧩", name: "Primeiro módulo", desc: "Conclua 1 módulo", tier: 1, v: (g) => g.mods, t: 1 },
+  { id: "ph1", e: "🧱", name: "Fundação concluída", desc: "Termine a fase Fundação", tier: 3, v: (g) => +g.phases.includes(1), t: 1 },
+  { id: "ph2", e: "⛏️", name: "Mineração concluída", desc: "Termine a fase Mineração", tier: 3, v: (g) => +g.phases.includes(2), t: 1 },
+  { id: "ph3", e: "🌊", name: "Mar concluído", desc: "Termine a fase Mar", tier: 3, v: (g) => +g.phases.includes(3), t: 1 },
+  { id: "ph4", e: "🔄", name: "Transição concluída", desc: "Termine a fase Transição", tier: 4, v: (g) => +g.phases.includes(4), t: 1 },
+  { id: "ph5", e: "🎯", name: "Monolíngue", desc: "Termine a fase Monolíngue", tier: 4, v: (g) => +g.phases.includes(5), t: 1 },
+  { id: "s3", e: "🔥", name: "Em chamas", desc: "Estude 3 dias seguidos", tier: 1, v: (g) => g.best, t: 3 },
+  { id: "s7", e: "⚡", name: "Semana perfeita", desc: "Estude 7 dias seguidos", tier: 2, v: (g) => g.best, t: 7 },
+  { id: "s30", e: "🌟", name: "Hábito de ferro", desc: "Estude 30 dias seguidos", tier: 3, v: (g) => g.best, t: 30 },
+  { id: "s100", e: "💎", name: "Imparável", desc: "Estude 100 dias seguidos", tier: 4, v: (g) => g.best, t: 100 },
+  { id: "d1", e: "✅", name: "Dia completo", desc: "Complete toda a rotina de um dia", tier: 1, v: (g) => g.fullDays, t: 1 },
+  { id: "d10", e: "🗓️", name: "Disciplina", desc: "Complete a rotina em 10 dias", tier: 2, v: (g) => g.fullDays, t: 10 },
+  { id: "d50", e: "🏅", name: "Constância", desc: "Complete a rotina em 50 dias", tier: 3, v: (g) => g.fullDays, t: 50 },
+  { id: "f100", e: "🃏", name: "Colecionador", desc: "Registre 100 frases", tier: 1, v: (g) => g.phrases, t: 100 },
+  { id: "f680", e: "🧠", name: "Base sólida", desc: "Registre 680 frases (meta da Fundação)", tier: 2, v: (g) => g.phrases, t: 680 },
+  { id: "f2000", e: "🗃️", name: "Baú de frases", desc: "Registre 2.000 frases", tier: 3, v: (g) => g.phrases, t: 2000 },
+  { id: "mar1", e: "🐚", name: "Primeiro mergulho", desc: "1 hora de Mar", tier: 1, v: (g) => g.marMin / 60, t: 1 },
+  { id: "mar10", e: "🐠", name: "Peixe na água", desc: "10 horas de Mar", tier: 2, v: (g) => g.marMin / 60, t: 10 },
+  { id: "mar100", e: "🐋", name: "Baleia", desc: "100 horas de Mar", tier: 3, v: (g) => g.marMin / 60, t: 100 },
+  { id: "n5", e: "✍️", name: "Diário de bordo", desc: "Escreva 5 anotações do dia", tier: 1, v: (g) => g.notes, t: 5 },
+];
+function badgeList(g) {
+  return BADGES.map((b) => {
+    const t = typeof b.t === "function" ? b.t(g) : b.t;
+    const v = b.v(g);
+    return { ...b, t, v, got: t > 0 && v >= t, pct: t ? Math.min(100, (v / t) * 100) : 0 };
+  });
+}
+
+/* ───────────────────────── ilustrações das fases ───────────────────────── */
+const SCENES = {
+  1: `<rect class="a0" width="160" height="100"/><circle class="acc" cx="128" cy="24" r="11"/>
+    <path class="a1" d="M0 78Q40 66 80 76T160 72V100H0z"/><rect class="a2" y="86" width="160" height="14"/>
+    <rect class="a3" x="34" y="72" width="22" height="12" rx="2.5"/><rect class="a4" x="58" y="72" width="22" height="12" rx="2.5"/><rect class="a3" x="82" y="72" width="22" height="12" rx="2.5"/><rect class="a4" x="106" y="72" width="22" height="12" rx="2.5"/>
+    <rect class="a4" x="46" y="58" width="22" height="12" rx="2.5"/><rect class="a3" x="70" y="58" width="22" height="12" rx="2.5"/><rect class="a4" x="94" y="58" width="22" height="12" rx="2.5"/>
+    <rect class="a3" x="58" y="44" width="22" height="12" rx="2.5"/><rect class="a4" x="82" y="44" width="22" height="12" rx="2.5"/>
+    <path class="a4s" d="M81 44V22"/><path class="acc" d="M81 22h14l-4 5 4 5H81z"/>
+    <path class="a3" d="M18 86c0-8 4-12 10-13-1 6-4 10-10 13zM18 86c0-6-3-9-8-10 1 5 3 8 8 10z"/><path class="a3" d="M146 86c0-7 3-10 8-11-1 5-3 8-8 11z"/>`,
+  2: `<rect class="a0" width="160" height="100"/><circle class="acc" cx="30" cy="20" r="8"/>
+    <path class="a1" d="M0 82L28 44L50 66L78 30L108 64L132 40L160 70V100H0z"/>
+    <path class="a2" d="M0 100V86L40 58L74 88L112 66L160 90V100z"/>
+    <path class="a4" d="M64 100V88a13 13 0 0 1 26 0V100z"/><path class="a3" d="M70 100V89a7 7 0 0 1 14 0V100z"/>
+    <path class="acc" d="M36 72l5-6 5 6-5 7z"/><path class="acc" d="M118 80l4-5 4 5-4 6z"/><path class="wht" d="M100 52l3-4 3 4-3 5z"/><path class="acc" d="M136 62l3-4 3 4-3 5z"/>
+    <path class="wht" d="M46 60l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/><path class="wht" d="M128 70l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"/>`,
+  3: `<rect class="a0" width="160" height="100"/><circle class="acc" cx="116" cy="32" r="15"/>
+    <path class="a4s" d="M24 24q4-4 8 0q4-4 8 0M46 15q3-3 6 0q3-3 6 0"/>
+    <path class="a1" d="M0 62Q20 54 40 62T80 62T120 62T160 62V100H0z"/>
+    <path class="a4" d="M38 60h32l-6 8H44z"/><path class="wht" d="M55 28v29h15z"/><path class="a4s" d="M54 26v34"/>
+    <path class="a2" d="M0 74Q20 66 40 74T80 74T120 74T160 74V100H0z"/>
+    <path class="a3" d="M0 86Q20 78 40 86T80 86T120 86T160 86V100H0z"/>`,
+  4: `<rect class="a0" width="160" height="100"/><circle class="acc" cx="80" cy="24" r="10"/>
+    <rect class="a1" y="82" width="160" height="18"/>
+    <path class="a2" d="M0 100V58q22-5 42 3l6 39z"/><path class="a2" d="M160 100V52q-22-5-42 5l-6 43z"/>
+    <path class="a4s" d="M42 61L118 57M42 61V42M118 57V38M42 42Q80 66 118 38M62 50v10M80 53v6M98 49v9"/>
+    <path class="a4s" d="M16 58V38M144 52V32"/>
+    <rect fill="#16a34a" x="16" y="38" width="16" height="11" rx="1.5"/><path fill="#facc15" d="M24 39.5l6 4-6 4-6-4z"/><circle fill="#1d4ed8" cx="24" cy="43.5" r="2"/>
+    <rect fill="#ffffff" x="128" y="32" width="16" height="11" rx="1.5"/><path stroke="#dc2626" stroke-width="1.4" d="M128 34.2h16M128 37.5h16M128 40.8h16"/><rect fill="#1e3a8a" x="128" y="32" width="7" height="5.5" rx="1"/>`,
+  5: `<rect class="a0" width="160" height="100"/>
+    <circle class="wht" cx="20" cy="16" r="1.6"/><circle class="wht" cx="42" cy="30" r="1.1"/><circle class="wht" cx="128" cy="14" r="1.6"/><circle class="wht" cx="148" cy="30" r="1.1"/><circle class="wht" cx="104" cy="10" r="1.1"/>
+    <path class="a2" d="M0 100L34 58L64 100z"/><path class="a2" d="M96 100L134 52L160 78V100z"/>
+    <path class="a3" d="M24 100L80 26L136 100z"/><path class="wht" d="M80 26L93 43L87 40L80 47L73 40L67 43z"/>
+    <path class="a4s" d="M80 26V8"/><path class="acc" d="M80 8h15l-4 4.5 4 4.5H80z"/><rect class="a1" y="92" width="160" height="8"/>`,
+  6: `<rect class="a0" width="160" height="100"/>
+    <rect class="a2" x="22" y="22" width="70" height="40" rx="14"/><path class="a2" d="M36 58l-6 14 18-12z"/>
+    <rect class="a3" x="70" y="44" width="68" height="36" rx="14"/><path class="a3" d="M124 76l8 12-18-10z"/>
+    <path class="a4s" d="M36 36h42M36 46h28M84 56h40M84 66h24"/><circle class="acc" cx="136" cy="22" r="7"/>`,
+};
+const art = (n, cls = "") => `<svg class="art ${cls}" viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${SCENES[n] || SCENES[1]}</svg>`;
+
+/* ───────────────────────── recompensas e microinterações ───────────────────────── */
+let lastPt = { x: innerWidth / 2, y: innerHeight / 2 };
+let celebrated = new Set();   // medalhas já comemoradas nesta sessão
+let levelSeen = 1;
+let advancing = false;   // a mudança de fase veio do "deslize para concluir"
+
+function snap() {
+  const g = game();
+  return { g, xp: g.xp, L: g.level.L, stage: stageOf(S.cur.module).n, badges: badgeList(g).filter((b) => b.got).map((b) => b.id), chest: quests(todayStr(), g).all, lessons: g.lessons };
+}
+function resetRewards() { const s = snap(); celebrated = new Set(s.badges); levelSeen = s.L; }
+
+function floatXP(text, x = lastPt.x, y = lastPt.y) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const f = document.createElement("div");
+  f.className = "xpfloat"; f.textContent = text;
+  f.style.left = Math.max(40, Math.min(innerWidth - 40, x)) + "px"; f.style.top = y - 18 + "px";
+  document.body.appendChild(f); setTimeout(() => f.remove(), 1200);
+}
+function sparkAt(x, y, colors = ["#fbbf24", "#34d399", "#60a5fa", "#f472b6"]) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (let i = 0; i < 14; i++) {
+    const s = document.createElement("i");
+    const a = (Math.PI * 2 * i) / 14, r = 28 + Math.random() * 26;
+    s.className = "spark"; s.style.background = colors[i % colors.length];
+    s.style.left = x + "px"; s.style.top = y + "px";
+    s.style.setProperty("--dx", Math.cos(a) * r + "px"); s.style.setProperty("--dy", Math.sin(a) * r + "px");
+    document.body.appendChild(s); setTimeout(() => s.remove(), 700);
+  }
+}
+
+function reward(a, b) {
+  const gained = b.xp - a.xp;
+  if (gained > 0) floatXP(`+${fmtInt(gained)} XP`);
+  if (b.lessons > a.lessons) sparkAt(lastPt.x, lastPt.y);
+  const phase = advancing && b.stage > a.stage ? b.stage : 0;
+  const level = b.L > levelSeen ? b.L : 0;
+  const badges = b.badges.filter((id) => !celebrated.has(id));
+  badges.forEach((id) => celebrated.add(id));
+  if (level) levelSeen = b.L;
+  if (phase || level || badges.length) {
+    celebrate = { phase, level, badges };
+    render();
+    const st = stageOf(S.cur.module);
+    burst(phase ? [st.color, PH[st.n].ink, st.color2, "#fbbf24", "#ffffff"] : ["#fbbf24", "#f59e0b", st.color, "#ffffff", "#34d399"]);
+    buzz([20, 40, 20, 40, 30]);
+  } else if (b.chest && !a.chest) {
+    toast("🎁 Baú do dia aberto! +50 XP"); buzz([15, 30, 15]);
+  }
 }
 
 /* ───────────────────────── visual: ícones (traço 2 px) e cores das fases ───────────────────────── */
@@ -439,17 +671,17 @@ const tint = (st) => `--c1:${st.color};--c2:${st.color2};--ph-l:${PH[st.n].ink};
 const phIcon = (st, cls = "") => ic(PH[st.n].icon, cls);
 
 const STEP_UI = {
-  audio: { short: "Áudio", icon: "headphones", g: 0 },
-  video: { short: "Videoaula", icon: "video", g: 0 },
-  linha: { short: "Desvendar", icon: "search", g: 1 },
-  texto_audio: { short: "Praticar", icon: "method", g: 1 },
-  so_audio: { short: "Dominar", icon: "ear", g: 1 },
-  playlist_add: { short: "Playlist", icon: "playlist", g: 2 },
-  anki_frases: { short: "Anki", icon: "cards", g: 2 },
+  audio: { short: "Áudio", e: "🎧", g: 0 },
+  video: { short: "Videoaula", e: "🎬", g: 0 },
+  linha: { short: "Desvendar", e: "🔍", g: 1 },
+  texto_audio: { short: "Praticar", e: "📖", g: 1 },
+  so_audio: { short: "Dominar", e: "👂", g: 1 },
+  playlist_add: { short: "Playlist", e: "🎵", g: 2 },
+  anki_frases: { short: "Anki", e: "🃏", g: 2 },
 };
 const STEP_GROUPS = ["Antes da aula", "Método", "Registrar"];
-const DAILY_ICON = { anki: "cards", playlist: "playlist", mar: "waves", frases: "text", output: "cards", fala: "mic" };
-const METHOD_ICON = { desvendar: "search", praticar: "method", dominar: "ear", srs: "cards", mining: "pickaxe", bidirecional: "transit", shadowing: "mic", ciclo: "repeat" };
+const DAILY_EMOJI = { anki: "🃏", playlist: "🎵", mar: "🌊", frases: "✍️", output: "🧠", fala: "🗣️" };
+const TIER = ["", "bronze", "prata", "ouro", "diamante"];
 
 /* estado só de interface (não vai para os dados) */
 let showTip = false;      // dica de como marcar aberta pelo botão ?
@@ -457,7 +689,12 @@ let peek = "";            // passo com a dica aberta (ⓘ)
 let methodTab = "course"; // aba Método: "course" | "method"
 let reading = "";         // texto aberto na tela de leitura
 let settingsSub = "";     // subtela dos Ajustes
-let celebrate = 0;        // fase recém-iniciada (tela de boas-vindas)
+let celebrate = null;     // { phase, level, badges } — tela de comemoração
+let badgeOpen = "";       // medalha aberta na folha de detalhes
+let barSel = "";          // dia selecionado no gráfico de XP
+let allBadges = false;    // mostrar todas as medalhas
+let lastView = "";
+let G = null;             // números do jogo calculados no último render
 const TIP_KEY = "vergara5:ui:tip";
 const tipSeen = () => { try { return localStorage.getItem(TIP_KEY) === "1"; } catch { return true; } };
 
@@ -471,11 +708,11 @@ function bar(pct, cls = "", key = "") {
   return `<div class="bar ${cls}"><i style="width:${f}%" ${f !== p ? `data-w="${p}"` : ""}></i></div>`;
 }
 
-function ring(pct, label, sub, key = "") {
+function ring(pct, label, sub, key = "", cls = "") {
   const r = 34, c = 2 * Math.PI * r, p = clamp(pct), f = from(key, p);
   const off = (x) => (c * (1 - x / 100)).toFixed(2);
   const pop = f < 100 && p >= 100 ? "pop" : "";
-  return `<div class="ring ${p >= 100 ? "full" : ""} ${pop}"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="rt" cx="40" cy="40" r="${r}"/><circle class="rp" cx="40" cy="40" r="${r}" stroke-dasharray="${c.toFixed(2)}" style="stroke-dashoffset:${off(f)}" ${f !== p ? `data-to="${off(p)}"` : ""}/></svg><div><b>${label}</b>${sub ? `<small>${sub}</small>` : ""}</div></div>`;
+  return `<div class="ring ${cls} ${p >= 100 ? "full" : ""} ${pop}"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="rt" cx="40" cy="40" r="${r}"/><circle class="rp" cx="40" cy="40" r="${r}" stroke-dasharray="${c.toFixed(2)}" style="stroke-dashoffset:${off(f)}" ${f !== p ? `data-to="${off(p)}"` : ""}/></svg><div><b>${label}</b>${sub ? `<small>${sub}</small>` : ""}</div></div>`;
 }
 
 function miniRing(k, n) {
@@ -484,12 +721,13 @@ function miniRing(k, n) {
 }
 
 const CHECK = `<span class="hit"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span></span>`;
+const emo = (e, cls = "") => `<span class="emo ${cls}" aria-hidden="true">${e}</span>`;
 
 // linha marcável (toque, arraste para a direita ou arraste sobre a bolinha)
-function row({ k, id = "", i = "", done, title, icon = "", hint = "", extra = "", right = "", cls = "" }) {
+function row({ k, id = "", i = "", done, title, lead = "", hint = "", extra = "", right = "", cls = "", tag = "" }) {
   return `<div class="swipe ${done ? "done" : ""} ${cls}" data-k="${k}" data-id="${esc(id)}" data-i="${i}" data-s="${done ? 1 : 0}" role="checkbox" aria-checked="${done}" tabindex="0">
-    ${CHECK}
-    <span class="txt"><b>${icon ? ic(icon, "lead") : ""}<span>${esc(title)}</span></b>${hint ? `<small>${hint}</small>` : ""}${extra}</span>
+    ${CHECK}${lead}
+    <span class="txt"><b>${esc(title)}${tag}</b>${hint ? `<small>${hint}</small>` : ""}${extra}</span>
     ${right}
   </div>`;
 }
@@ -499,10 +737,12 @@ function numRow(item, day) {
   const done = itemDone(item, day);
   const step = item.type === "minutes" ? 5 : 1;
   const chips = item.type === "minutes" ? [15, 30, 60] : [5, 10];
+  const xp = item.type === "minutes" ? `+${XPV.minute} XP/min` : `+${XPV.phrase} XP/frase`;
   return `<div class="numrow ${done ? "done" : ""}">
     <div class="nhead">
       <span class="box" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span>
-      <span class="txt"><b>${ic(DAILY_ICON[item.id] || "text", "lead")}<span>${esc(item.label)}</span></b>${item.hint ? `<small>${esc(item.hint)}</small>` : ""}</span>
+      ${emo(DAILY_EMOJI[item.id] || "✍️")}
+      <span class="txt"><b>${esc(item.label)}</b><small>${item.hint ? esc(item.hint) : ""} <em class="xpin">${xp}</em></small></span>
     </div>
     ${item.target ? `<div class="meter">${bar((v / item.target) * 100, done ? "ok" : "", "d:" + item.id)}<span><b>${v}</b> / ${item.target} ${item.unit}</span></div>` : ""}
     <div class="numctl">
@@ -521,10 +761,15 @@ function slider(label) {
   return `<div class="slide" data-slide><span class="label">${esc(label)}</span><span class="thumb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></span></div>`;
 }
 
-const avatar = (cls = "", attrs = "") => `<span class="avatar ${cls}" ${attrs}>${esc((session.name || "?").charAt(0))}</span>`;
+const avatar = (cls = "") => `<span class="avatar ${cls}">${esc((session.name || "?").charAt(0))}</span>`;
+const lvPill = (L) => `<span class="lvpill">${L}</span>`;
 
 function top(title, sub, right = "") {
   return `<header class="top"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${right}</header>`;
+}
+
+function medal(b, size = "") {
+  return `<span class="medal t${b.tier} ${b.got ? "got" : "locked"} ${size}" aria-hidden="true"><span class="mface">${b.e}</span>${b.got ? "" : `<span class="lock">🔒</span>`}</span>`;
 }
 
 /* ───────────────────────── telas ───────────────────────── */
@@ -536,15 +781,21 @@ function stepsBlock(cur, i, l, steps) {
   const nextId = (steps.find((st) => !has(st.id)) || {}).id;
   let html = "", g = -1;
   steps.forEach((st) => {
-    const u = STEP_UI[st.id] || { short: st.label, icon: "circle", g: 1 };
+    const u = STEP_UI[st.id] || { short: st.label, e: "▪️", g: 1 };
     if (u.g !== g) { g = u.g; html += `<p class="glabel">${STEP_GROUPS[g]}</p>`; }
     const key = `${i}:${st.id}`;
-    const showHint = st.id === nextId || peek === key;
-    const right = st.id === nextId ? "" : `<button class="tipbtn ${peek === key ? "on" : ""}" data-act="peek" data-id="${key}" aria-label="Dica: ${esc(st.label)}">${ic("info")}</button>`;
-    html += row({ k: "sub", i, id: st.id, done: has(st.id), title: u.short, icon: u.icon, cls: `sub ${st.id === nextId ? "next" : ""}`, right,
+    const isNext = st.id === nextId;
+    const showHint = isNext || peek === key;
+    const right = `${has(st.id) ? `<span class="xpmini">+${XPV.step}</span>` : ""}${isNext ? "" : `<button class="tipbtn ${peek === key ? "on" : ""}" data-act="peek" data-id="${key}" aria-label="Dica: ${esc(st.label)}">${ic("info")}</button>`}`;
+    html += row({ k: "sub", i, id: st.id, done: has(st.id), title: u.short, lead: emo(u.e, "sm"), cls: `sub ${isNext ? "next" : ""}`, right, tag: isNext ? `<span class="nexttag">Agora · +${XPV.step} XP</span>` : "",
       hint: showHint ? `<span class="full">${esc(st.label)}.</span> ${esc(st.hint)}` : "" });
   });
   return `<div class="steps">${html}</div>`;
+}
+
+function lessonThumb(i, l, k, n, text) {
+  const pct = l.done ? 100 : text && n ? (k / n) * 100 : 0;
+  return `<span class="lthumb ${l.done ? "done" : k ? "going" : ""}" style="--lp:${pct}%"><b>${pad(i + 1)}</b>${l.done ? `<i>⭐</i>` : ""}</span>`;
 }
 
 function lessonCard() {
@@ -557,36 +808,40 @@ function lessonCard() {
   const rows = L.map((l, i) => {
     const title = l.t || `Aula ${i + 1}`;
     const doneTxt = l.done ? `Feito ${relDate(l.done)}` : "";
-    if (!text) return row({ k: "lesson", i, done: lessonDone(l), title, hint: doneTxt, cls: "tl" });
+    const won = l.done ? `<span class="xpchip">⭐ +${text ? XPV.lesson + steps.length * XPV.step : XPV.lessonPlain}</span>` : "";
+    if (!text) return row({ k: "lesson", i, done: lessonDone(l), title, lead: lessonThumb(i, l, 0, 0, false), hint: doneTxt || `Vale +${XPV.lessonPlain} XP`, cls: "tl", right: won });
     const has = (id) => !!l.done || !!(l.sub || {})[id];
     const k = steps.filter((st) => has(st.id)).length;
     const open = isOpen(cur, i);
-    const right = `<span class="acts">${!l.done && k ? miniRing(k, steps.length) : ""}<button class="chevbtn ${open ? "on" : ""}" data-act="open" data-i="${i}" aria-expanded="${open}" aria-label="${open ? "Fechar" : "Mostrar"} os passos da ${esc(title)}">${ic("chev")}</button></span>`;
-    let html = row({ k: "lesson", i, done: lessonDone(l), title, right, cls: `tl ${open ? "isopen" : ""}`,
-      hint: l.done ? doneTxt : (k ? `${k} de ${steps.length} passos` : "") });
+    const right = `<span class="acts">${won}${!l.done && k ? miniRing(k, steps.length) : ""}<button class="chevbtn ${open ? "on" : ""}" data-act="open" data-i="${i}" aria-expanded="${open}" aria-label="${open ? "Fechar" : "Mostrar"} os passos da ${esc(title)}">${ic("chev")}</button></span>`;
+    let html = row({ k: "lesson", i, done: lessonDone(l), title, right, lead: lessonThumb(i, l, k, steps.length, true), cls: `tl ${open ? "isopen" : ""}`,
+      hint: l.done ? doneTxt : (k ? `${k} de ${steps.length} passos${steps.length - k <= 2 ? " · falta pouco! 💪" : ""}` : `${steps.length} passos · +${XPV.lesson + steps.length * XPV.step} XP`) });
     if (open) html += stepsBlock(cur, i, l, steps);
     return html;
   }).join("");
   const next = L.findIndex((l) => !lessonDone(l));
-  const coach = (!tipSeen() || showTip) ? `<div class="coach">${ic("sparkle")}<div><p>${text
-    ? "Cada aula só fica <b>verde</b> quando todos os passos estiverem feitos. Toque na aula para abrir os passos; arraste a linha para a direita para marcar a aula inteira."
-    : "Toque na bolinha, arraste a linha para a direita ou deslize o dedo sobre as bolinhas para marcar várias de uma vez."}</p>
+  const left = p.total - p.done;
+  const coach = (!tipSeen() || showTip) ? `<div class="coach">${emo("💡")}<div><p>${text
+    ? "Cada aula só fica <b>verde</b> quando todos os passos estiverem feitos. Cada passo vale <b>+10 XP</b>. Toque na aula para abrir os passos; arraste a linha para a direita para marcar a aula inteira."
+    : "Toque na bolinha, arraste a linha para a direita ou deslize o dedo sobre as bolinhas para marcar várias de uma vez. Cada aula vale <b>+80 XP</b>."}</p>
     <button class="textbtn" data-act="tipok">Entendi</button></div></div>` : "";
   return `
   <section class="card lessons">
     <div class="cardhead">
-      <div><h3>Aulas do módulo ${cur}</h3><p class="sub">${p.total === 0 ? "Este módulo não tem aulas" : p.total - p.done === 0 ? "Todas as aulas concluídas" : `Próxima: ${esc(L[next].t || `Aula ${next + 1}`)}`}</p></div>
+      <span class="cardemo">${stageOf(cur).emoji}</span>
+      <div><h3>Aulas do módulo ${cur}</h3><p class="sub">${p.total === 0 ? "Este módulo não tem aulas" : left === 0 ? "Todas concluídas! 🎉" : left === 1 ? `Só falta 1 aula · ${esc(L[next].t || `Aula ${next + 1}`)}` : `Próxima: ${esc(L[next].t || `Aula ${next + 1}`)} · faltam ${left}`}</p></div>
       <span class="count ${p.total && p.done === p.total ? "ok" : ""}">${p.done}/${p.total}</span>
       <button class="iconbtn" data-act="tip" aria-label="Como marcar">${ic("help")}</button>
     </div>
     ${coach}
-    ${isConfirmed(cur) ? "" : `<p class="band">${ic("info")}<span>${p.total} aulas é uma estimativa. Confira no portal e ajuste em Editar aulas ou em Ajustes → Aulas por módulo.</span></p>`}
-    ${note ? `<p class="band">${ic("info")}<span>${esc(note)}</span></p>` : ""}
+    ${isConfirmed(cur) ? "" : `<p class="band">${emo("📝", "xs")}<span>${p.total} aulas é uma estimativa. Confira no portal e ajuste em Editar aulas ou em Ajustes → Aulas por módulo.</span></p>`}
+    ${note ? `<p class="band">${emo("💡", "xs")}<span>${esc(note)}</span></p>` : ""}
     <div class="group">${rows}</div>
     <div class="cardfoot">
       <button class="textbtn" data-act="addlesson">${ic("plus")}Aula</button>
       <button class="textbtn" data-act="edit">${ic("edit")}Editar aulas</button>
     </div>
+    <p class="modxp">🏁 Concluir o módulo vale <b>+${XPV.module} XP</b></p>
     ${modComplete(cur) ? slider(cur === C.LAST_MODULE ? "Deslize para concluir o curso" : `Deslize para concluir o módulo ${cur}`) : ""}
   </section>`;
 }
@@ -604,10 +859,53 @@ function journey() {
   return `<button class="journey" data-act="tab" data-id="method" aria-label="Ver as 5 fases do curso">
     <span class="segs">${C.STAGES.map((st) => {
       const pct = st.n < cur.n ? 100 : st.n > cur.n ? 0 : stagePct(st);
-      return `<i class="${st.n === cur.n ? "now" : ""}" title="${esc(st.name)}"><u style="width:${pct}%"></u></i>`;
+      return `<span class="seg-i ${st.n === cur.n ? "now" : st.n < cur.n ? "past" : ""}"><em>${st.n < cur.n ? "✅" : st.emoji}</em><i><u style="width:${pct}%"></u></i></span>`;
     }).join("")}</span>
-    <span class="jl"><span>Fase ${cur.n} de 5</span>${nx ? `<span>Depois: <b>${esc(nx.name)}</b> ${ic("right")}</span>` : `<span>Fase final ${ic("right")}</span>`}</span>
+    <span class="jl"><span>Fase ${cur.n} de 5</span>${nx ? `<span>Depois: <b>${nx.emoji} ${esc(nx.name)}</b> ${ic("right")}</span>` : `<span>Fase final 🏔️ ${ic("right")}</span>`}</span>
   </button>`;
+}
+
+function weekStrip() {
+  const t = todayStr(), ws = weekStart(t);
+  let n = 0;
+  const cells = Array.from({ length: 7 }, (_, k) => {
+    const d = addDays(ws, k), on = G.active.has(d), fut = d > t;
+    if (on) n++;
+    return `<span class="wd ${on ? "on" : ""} ${d === t ? "today" : ""} ${fut ? "fut" : ""}"><i>${on ? "🔥" : fut ? "" : "·"}</i><small>${"DSTQQSS"[k]}</small></span>`;
+  }).join("");
+  return { html: `<div class="week">${cells}</div>`, n };
+}
+
+function gameCard() {
+  const lv = G.level, xpToday = G.byDay[todayStr()] || 0;
+  const wk = weekStrip();
+  return `<section class="card gamecard">
+    <div class="lvrow">
+      <button class="lvbadge" data-act="tab" data-id="progress" aria-label="Nível ${lv.L}: ver progresso"><b>${lv.L}</b><small>nível</small></button>
+      <div class="lvinfo">
+        <p class="lvtitle"><span>${lv.emoji}</span> ${lv.title}</p>
+        ${bar((lv.cur / lv.need) * 100, "xp", "xp")}
+        <p class="sub">${fmtInt(lv.cur)} / ${fmtInt(lv.need)} XP · faltam ${fmtInt(lv.toNext)} para ${lv.next[1]}</p>
+      </div>
+      <span class="xptoday ${xpToday ? "on" : ""}"><span>⭐</span><b>+${fmtInt(xpToday)}</b><small>XP hoje</small></span>
+    </div>
+    ${wk.html}
+    <p class="weekline ${wk.n >= 5 ? "won" : ""}">${wk.n >= 5 ? "🏆 Desafio da semana vencido! <b>+100 XP</b>" : `🏆 Desafio da semana: estude 5 dias · <b>${wk.n}/5</b> · +100 XP`}</p>
+  </section>`;
+}
+
+function questCard() {
+  const q = quests(todayStr(), G);
+  const done = q.list.filter((x) => x.done).length;
+  return `<section class="card quests">
+    <div class="cardhead"><span class="cardemo">🎯</span><div><h3>Missões de hoje</h3><p class="sub">Complete as 3 e abra o baú</p></div><span class="count ${q.all ? "ok" : ""}">${done}/3</span></div>
+    <div class="qlist">${q.list.map((x) => `<div class="quest ${x.done ? "done" : ""}">
+      ${emo(x.e)}
+      <div class="qtxt"><b>${x.label}</b>${bar(x.t ? (x.v / x.t) * 100 : 0, x.done ? "ok" : "", "q" + x.id)}<small>${x.v}/${x.t}</small></div>
+      <span class="qxp">${x.done ? "✓ " : ""}+${x.xp} XP</span>
+    </div>`).join("")}</div>
+    <div class="chest ${q.all ? "open" : ""}"><span class="chesticon">${q.all ? "🎉" : "🎁"}</span><div><b>${q.all ? "Baú aberto!" : "Baú do dia"}</b><small>${q.all ? `+${XPV.chest} XP de bônus conquistados` : `Complete as missões para ganhar +${XPV.chest} XP`}</small></div></div>
+  </section>`;
 }
 
 function renderToday() {
@@ -620,36 +918,42 @@ function renderToday() {
   const isToday = viewDate === todayStr();
   const p = modProgress(cur);
   const now = new Date();
+  const hr = now.getHours();
+  const hello = hr < 12 ? "Bom dia" : hr < 18 ? "Boa tarde" : "Boa noite";
 
   let pend = "";
   const yest = addDays(todayStr(), -1);
   if (isToday && S.days[yest] && dayActive(S.days[yest])) {
     const yd = S.days[yest];
     const miss = dailyItemsForDay(yd).filter((i) => !itemDone(i, yd));
-    if (miss.length) pend = `<p class="band">${ic("info")}<span>Ontem ficou faltando: ${miss.map((m) => esc(m.label)).join(", ")}.</span></p>`;
+    if (miss.length) pend = `<p class="band">${emo("⏳", "xs")}<span>Ontem ficou faltando: ${miss.map((m) => esc(m.label)).join(", ")}.</span></p>`;
   }
   const dailyDone = items.filter((i) => itemDone(i, day)).length;
+  const studiedToday = G.active.has(todayStr());
 
   return `
-  ${top(`Olá, ${esc(firstName(session.name))}`, `${cap(DIAS[now.getDay()])}, ${now.getDate()} de ${MESES[now.getMonth()]}`,
-    `<div class="topr">${sk >= 1 ? `<span class="streak" title="Dias seguidos estudando">${ic("flame")}<b>${sk}</b></span>` : ""}<button class="avbtn" data-act="tab" data-id="settings" aria-label="Perfil de ${esc(session.name)}">${avatar()}</button></div>`)}
+  ${top(`${hello}, ${esc(firstName(session.name))} ${hr < 18 ? "👋" : "🌙"}`, `${cap(DIAS[now.getDay()])}, ${now.getDate()} de ${MESES[now.getMonth()]}`,
+    `<div class="topr"><span class="streak ${sk ? "" : "off"} ${studiedToday ? "lit" : ""}" title="Dias seguidos estudando"><span class="flame">🔥</span><b>${sk}</b></span><button class="avbtn" data-act="tab" data-id="settings" aria-label="Perfil de ${esc(session.name)}, nível ${G.level.L}">${avatar()}${lvPill(G.level.L)}</button></div>`)}
 
   <section class="hero" style="${tint(stage)}">
-    <span class="wm">${phIcon(stage)}</span>
+    <span class="heroart">${art(stage.n, "mono")}</span>
     <div class="herotxt">
-      <p class="phase-name">${phIcon(stage)}<b>${esc(stage.name)}</b><span>Etapa ${stage.n}</span></p>
+      <p class="phase-name"><span class="pemo">${stage.emoji}</span><b>${esc(stage.name)}</b><span>Etapa ${stage.n}</span></p>
       <p class="big">Módulo ${cur} <span>de ${C.LAST_MODULE}</span></p>
-      <p class="last">${last ? `Último estudo: <b>${relDate(last.date)}</b>${last.text ? ` · ${esc(last.text)}` : ""}` : "Nada registrado ainda. Vamos começar!"}</p>
+      <p class="last">${last ? `Último estudo: <b>${relDate(last.date)}</b>${last.text ? ` · ${esc(last.text)}` : ""}` : "Nada registrado ainda. Bora começar! 🚀"}</p>
     </div>
     ${ring(p.total ? (p.done / p.total) * 100 : 0, `${p.done}/${p.total}`, "aulas", "hero")}
     ${journey()}
   </section>
 
+  ${gameCard()}
+
   <div class="cols">
   <div>${lessonCard()}</div>
   <div>
+  ${questCard()}
   <section class="card">
-    <div class="cardhead"><div><h3>Rotina ${isToday ? "de hoje" : `de ${relDate(viewDate)}`}</h3><p class="sub">${esc(stage.name)} · o que repetir todo dia</p></div><span class="count ${items.length && dailyDone === items.length ? "ok" : ""}">${dailyDone}/${items.length}</span></div>
+    <div class="cardhead"><span class="cardemo">📅</span><div><h3>Rotina ${isToday ? "de hoje" : `de ${relDate(viewDate)}`}</h3><p class="sub">${dailyDone === items.length && items.length ? "Tudo feito! Mandou bem 💪" : "O que repetir todo dia"}</p></div><span class="count ${items.length && dailyDone === items.length ? "ok" : ""}">${dailyDone}/${items.length}</span></div>
     <div class="datenav">
       <button class="iconbtn" data-act="date" data-n="-1" aria-label="Dia anterior">${ic("left")}</button>
       <span>${isToday ? "Hoje" : cap(`${DIAS[parseDate(viewDate).getDay()]}, ${br(viewDate)}`)}</span>
@@ -658,10 +962,10 @@ function renderToday() {
     ${pend}
     <div class="group">
       ${items.map((it) => it.type === "check"
-        ? row({ k: "daily", id: it.id, done: !!day.checks[it.id], title: it.label, icon: DAILY_ICON[it.id], hint: esc(it.hint) })
+        ? row({ k: "daily", id: it.id, done: !!day.checks[it.id], title: it.label, lead: emo(DAILY_EMOJI[it.id] || "✅"), hint: `${esc(it.hint)} <em class="xpin">+${XPV.check} XP</em>` })
         : numRow(it, day)).join("")}
     </div>
-    <label class="notelabel">Anotação do dia
+    <label class="notelabel">✍️ Anotação do dia
       <textarea data-field="note" rows="2" placeholder="Ex.: texto difícil, série que assisti…">${esc(day.note)}</textarea>
     </label>
   </section>
@@ -676,7 +980,7 @@ function editSheet() {
   return `<div class="sheetbg" data-act="closeedit"></div>
   <div class="sheet" role="dialog" aria-label="Editar aulas do módulo ${n}">
     <div class="grab"></div>
-    <h3>Aulas do módulo ${n}</h3>
+    <h3>✏️ Aulas do módulo ${n}</h3>
     <p class="sub">Cole os títulos das aulas como aparecem no portal, <b>uma por linha</b>. As aulas já marcadas continuam marcadas, na mesma ordem.</p>
     <textarea id="ed-titles" rows="9" placeholder="Aula 01 - Comece aqui&#10;Aula 02 - …">${has ? esc(L.map((l) => l.t).join("\n")) : ""}</textarea>
     <label class="notelabel">Ou só informe a quantidade de aulas
@@ -687,80 +991,136 @@ function editSheet() {
   </div>`;
 }
 
+function badgeSheet() {
+  const b = badgeList(G).find((x) => x.id === badgeOpen);
+  if (!b) return "";
+  const fmtV = (v) => fmtNum(Math.min(v, b.t));
+  return `<div class="sheetbg" data-act="badge" data-id=""></div>
+  <div class="sheet badgesheet" role="dialog" aria-label="Medalha ${esc(b.name)}">
+    <div class="grab"></div>
+    ${medal(b, "xl")}
+    <p class="over">Medalha de ${TIER[b.tier]}</p>
+    <h2>${esc(b.name)}</h2>
+    <p class="sub">${esc(b.desc)}</p>
+    ${b.got ? `<p class="gotline">✅ Conquistada!</p>` : `<div class="bprog">${bar(b.pct, "", "")}<span>${fmtV(b.v)} / ${fmtNum(b.t)}</span></div>`}
+    <button class="secondary" data-act="badge" data-id="">Fechar</button>
+  </div>`;
+}
+
+function xpChart() {
+  const t = todayStr();
+  const days = Array.from({ length: 14 }, (_, k) => addDays(t, k - 13));
+  const vals = days.map((d) => G.byDay[d] || 0);
+  const max = Math.max(60, ...vals);
+  const total = vals.reduce((a, b) => a + b, 0);
+  const best = vals.indexOf(Math.max(...vals));
+  const sel = barSel && days.includes(barSel) ? barSel : "";
+  return `<section class="card chart">
+    <div class="cardhead"><span class="cardemo">📈</span><div><h3>XP por dia</h3><p class="sub">Últimos 14 dias · ${fmtInt(total)} XP</p></div></div>
+    <div class="cols14" role="img" aria-label="XP por dia nos últimos 14 dias: ${days.map((d, k) => `${br(d)} ${vals[k]}`).join(", ")}">
+      ${days.map((d, k) => {
+        const v = vals[k], h = v ? Math.max(6, (v / max) * 100) : 0;
+        const lab = (d === sel) || (!sel && (d === t || (k === best && v > 0)));
+        return `<button class="col ${d === t ? "today" : ""} ${d === sel ? "sel" : ""}" data-act="bar" data-id="${d}" title="${cap(relDate(d))}: ${v} XP" aria-label="${cap(relDate(d))}: ${v} XP">
+          <span class="cbar">${lab ? `<em>${fmtInt(v)}</em>` : ""}<i style="height:${h}%"></i></span><small>${"DSTQQSS"[parseDate(d).getDay()]}</small></button>`;
+      }).join("")}
+    </div>
+  </section>`;
+}
+
 function renderProgress() {
   const cur = stageOf(S.cur.module);
-  const ankiTotal = metric("frasesTotal", cur);
-  const marTotal = metric("marHTotal", cur);
+  const lv = G.level;
+  const marTotal = G.marMin / 60;
   const marDays = Object.values(S.days).filter((d) => Number((d.vals || {}).mar || 0) > 0).length;
   const sk = streak();
   let aulasFeitas = 0, aulasTotal = 0;
   for (let n = 1; n <= C.LAST_MODULE; n++) { const p = modProgress(n); aulasFeitas += p.done; aulasTotal += p.total; }
   const pctAll = aulasTotal ? (aulasFeitas / aulasTotal) * 100 : 0;
+  const bl = badgeList(G);
+  const got = bl.filter((b) => b.got).length;
+  const order = [...bl].sort((a, b) => (b.got - a.got) || (b.pct - a.pct));
 
-  const tile = (icon, val, label, sub, pct, key) => `<div class="tile">
-    <span class="tlab">${ic(icon)}${label}</span><b>${val}</b><small>${sub}</small>${pct != null ? bar(pct, "", key) : ""}</div>`;
+  const tile = (e, val, count, label, sub, extra = "") => `<div class="tile">
+    <span class="temo">${e}</span><b ${count != null ? `data-count="${count}"` : ""}>${val}</b><span class="tlab">${label}</span><small>${sub}</small>${extra}</div>`;
 
   const timeline = C.STAGES.map((st) => {
     let al = 0, at = 0, mods = 0;
     for (let n = st.from; n <= st.to; n++) { const p = modProgress(n); al += p.done; at += p.total; if (p.total) mods++; }
-    const past = S.cur.module > st.to || (at > 0 && al === at);
+    const past = G.phases.includes(st.n) || S.cur.module > st.to;
     const now = st.n === cur.n;
     const state = now ? "now" : past ? "ok" : "";
     const goals = (C.GOALS[st.n] || []).filter((g) => g.m !== "modulos");
     return `<details class="tl-item tint ${state}" style="${tint(st)}" ${now ? "open" : ""}>
       <summary>
-        <span class="node">${past && !now ? ic("check") : phIcon(st)}</span>
+        <span class="node">${art(st.n)}${past && !now ? `<i class="nodeok">✓</i>` : ""}</span>
         <span class="tl-main">
-          <span class="tl-head"><b class="phase">${esc(st.name)}</b><span class="tl-meta">${al}/${at} aulas</span></span>
+          <span class="tl-head"><b class="phase">${st.emoji} ${esc(st.name)}</b><span class="tl-meta">${al}/${at} aulas</span></span>
           <small>Etapa ${st.n} · ${mods} módulos (${st.from}–${st.to}) · ${st.months}</small>
           ${bar(at ? (al / at) * 100 : 0, past ? "ok" : "", "st" + st.n)}
         </span>
       </summary>
       <div class="tl-body">
-        ${now ? `<span class="here">Você está aqui</span>` : ""}
+        ${now ? `<span class="here">📍 Você está aqui</span>` : past ? `<span class="here ok">🏅 Fase concluída · +${XPV.phase} XP</span>` : `<span class="here off">🔒 +${XPV.phase} XP ao concluir</span>`}
         <p class="sub">${esc(st.resumo)}${st.vocab ? ` Vocabulário ao fim da fase: ~${st.vocab.toLocaleString("pt-BR")} palavras.` : ""}</p>
         ${goals.map((g) => {
           const v = metric(g.m, st);
           const ok = v >= g.t * 0.98;
-          return `<div class="goal ${ok ? "ok" : ""}">${ic(ok ? "checkc" : "circle")}<span>${esc(g.label)}</span><b>${fmtNum(v)}${g.unit || ""} / ${g.t}${g.unit || ""}</b></div>${bar((v / g.t) * 100, ok ? "ok" : "", `g${st.n}${g.m}`)}`;
+          return `<div class="goal ${ok ? "ok" : ""}"><span class="gemo">${ok ? "✅" : "🎯"}</span><span>${esc(g.label)}</span><b>${fmtNum(v)}${g.unit || ""} / ${g.t}${g.unit || ""}</b></div>${bar((v / g.t) * 100, ok ? "ok" : "", `g${st.n}${g.m}`)}`;
         }).join("")}
       </div>
     </details>`;
   }).join("");
 
   return `
-  ${top("Progresso", esc(session.name))}
-  <section class="card overview" style="${tint(cur)}">
-    ${ring(pctAll, `${Math.round(pctAll)}%`, "do curso", "all")}
-    <div><p class="over">Aulas concluídas</p><p class="bignum">${aulasFeitas} <span>de ${aulasTotal}</span></p><p class="sub">${esc(cur.name)} · Módulo ${S.cur.module} de ${C.LAST_MODULE}</p></div>
+  ${top("Progresso", `${esc(session.name)} · ${lv.emoji} ${lv.title}`)}
+  <section class="lvhero" style="${tint(cur)}">
+    <span class="heroart">${art(cur.n, "mono")}</span>
+    <div class="lvbig"><span class="hex"><b data-count="${lv.L}">${lv.L}</b><small>nível</small></span></div>
+    <div class="lvtext">
+      <p class="over">Seu nível</p>
+      <h2>${lv.emoji} ${lv.title}</h2>
+      ${bar((lv.cur / lv.need) * 100, "xp light", "xpP")}
+      <p class="lvsub"><b data-count="${G.xp}">${fmtInt(G.xp)}</b> XP no total · faltam ${fmtInt(lv.toNext)} para ${lv.next[1]} ${lv.next[0]}</p>
+    </div>
   </section>
   <div class="tiles">
-    ${tile("cards", fmtNum(ankiTotal), "Frases no Anki", `meta ${C.ANKI_TARGET.toLocaleString("pt-BR")}`, (ankiTotal / C.ANKI_TARGET) * 100, "anki")}
-    ${tile("waves", `${fmtNum(marTotal)}<i>h</i>`, "Horas de Mar", "referência 2.000 h", (marTotal / 2000) * 100, "mar")}
-    ${tile("history", marDays, "Dias com Mar", marDays === 1 ? "dia registrado" : "dias registrados", null)}
-    ${tile("flame", sk, "Sequência", sk === 1 ? "dia seguido" : "dias seguidos", null)}
+    ${tile("📚", `${aulasFeitas}`, aulasFeitas, "Aulas concluídas", `de ${aulasTotal} · ${Math.round(pctAll)}% do curso`, bar(pctAll, "", "all"))}
+    ${tile("🔥", `${sk}`, sk, "Sequência", `recorde: ${G.best} ${G.best === 1 ? "dia" : "dias"}`)}
+    ${tile("🃏", fmtNum(G.phrases), null, "Frases no Anki", `meta ${C.ANKI_TARGET.toLocaleString("pt-BR")}`, bar((G.phrases / C.ANKI_TARGET) * 100, "", "anki"))}
+    ${tile("🌊", `${fmtNum(marTotal)}h`, null, "Horas de Mar", `${marDays} ${marDays === 1 ? "dia" : "dias"} com Mar · ref. 2.000 h`, bar((marTotal / 2000) * 100, "", "mar"))}
   </div>
-  <h2 class="sect">Jornada</h2>
-  <section class="card timeline">${timeline}</section>`;
+  ${xpChart()}
+  <h2 class="sect">🏅 Conquistas <small>${got} de ${bl.length}</small></h2>
+  <section class="card medals">
+    ${bar((got / bl.length) * 100, "gold", "medals")}
+    <div class="mgrid">${(allBadges ? order : order.slice(0, Math.max(6, got + 3))).map((b) => `<button class="mcell ${b.got ? "got" : ""}" data-act="badge" data-id="${b.id}" aria-label="${esc(b.name)}${b.got ? ", conquistada" : `, ${Math.round(b.pct)}%`}">
+      ${medal(b)}<b>${esc(b.name)}</b>${b.got ? `<small>${TIER[b.tier]}</small>` : `<span class="mprog"><i style="width:${b.pct}%"></i></span>`}</button>`).join("")}</div>
+    ${order.length > Math.max(6, got + 3) ? `<button class="textbtn more" data-act="allbadges">${allBadges ? "Mostrar menos" : `Ver todas as ${bl.length} medalhas`} ${ic(allBadges ? "chev" : "chev", allBadges ? "up" : "")}</button>` : ""}
+  </section>
+  <h2 class="sect">🗺️ Jornada</h2>
+  <section class="card timeline">${timeline}</section>
+  ${badgeOpen ? badgeSheet() : ""}`;
 }
 
 function readerView() {
   const M = window.METHOD;
   const [type, id] = reading.split(":");
-  let over = "", title = "", lead = "", body = "", style = "";
+  let over = "", title = "", lead = "", body = "", style = "", banner = "";
   if (type === "stage" && id === "6") {
-    over = "Etapa 6 · opcional"; title = "Escrita e fala"; body = M.STAGE6;
+    over = "Etapa 6 · opcional"; title = "🗣️ Escrita e fala"; body = M.STAGE6; banner = art(6);
   } else if (type === "stage") {
     const st = C.STAGES.find((s) => s.n === Number(id));
     let aulas = 0; for (let n = st.from; n <= st.to; n++) aulas += lessonsOf(n).length;
     over = `Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${aulas} aulas · ${st.months}`;
-    title = `${phIcon(st)}${esc(st.name)}`; lead = esc(st.resumo); body = M.STAGE_TEXT[st.n] || ""; style = tint(st);
+    title = `${st.emoji} ${esc(st.name)}`; lead = esc(st.resumo); body = M.STAGE_TEXT[st.n] || ""; style = tint(st); banner = art(st.n);
   } else {
     const x = M.METHOD.find((m) => m.id === id);
-    over = "Método Mairo Vergara"; title = `${ic(METHOD_ICON[x.id] || "method")}${esc(x.title)}`; lead = esc(x.summary); body = x.html;
+    over = "Método Mairo Vergara"; title = `${x.icon} ${esc(x.title)}`; lead = esc(x.summary); body = x.html;
   }
   return `<div class="reader tint" style="${style}">
     <button class="back" data-act="read" data-id="">${ic("left")}Método</button>
+    ${banner ? `<div class="banner">${banner}</div>` : ""}
     <p class="over">${over}</p>
     <h1 class="rtitle">${title}</h1>
     ${lead ? `<p class="rlead">${lead}</p>` : ""}
@@ -773,28 +1133,30 @@ function renderMethod() {
   const M = window.METHOD;
   const cur = stageOf(S.cur.module);
   const seg = `<div class="seg" role="tablist">
-    <button role="tab" class="${methodTab === "course" ? "on" : ""}" aria-selected="${methodTab === "course"}" data-act="mtab" data-id="course">O curso</button>
-    <button role="tab" class="${methodTab === "method" ? "on" : ""}" aria-selected="${methodTab === "method"}" data-act="mtab" data-id="method">O método</button>
+    <button role="tab" class="${methodTab === "course" ? "on" : ""}" aria-selected="${methodTab === "course"}" data-act="mtab" data-id="course">🗺️ O curso</button>
+    <button role="tab" class="${methodTab === "method" ? "on" : ""}" aria-selected="${methodTab === "method"}" data-act="mtab" data-id="method">🧠 O método</button>
   </div>`;
-  const nav = (attrs, iconHtml, title, sub, badge = "", cls = "") => `<button class="navrow ${cls}" ${attrs}>
-    <span class="icbox">${iconHtml}</span><span class="txt"><b>${title}</b><small>${sub}</small></span>${badge}${ic("right", "go")}</button>`;
   if (methodTab === "course") {
     return `${top("Método", "Curso Mairo Vergara 5.0")}${seg}
     <section class="card prose intro">${M.COURSE_INTRO}</section>
     <h2 class="sect">As 5 fases</h2>
-    <div class="card group navlist">
+    <div class="phasecards">
       ${C.STAGES.map((st) => {
         let aulas = 0; for (let n = st.from; n <= st.to; n++) aulas += lessonsOf(n).length;
-        return `<div class="tint" style="${tint(st)}">${nav(`data-act="read" data-id="stage:${st.n}"`, phIcon(st), `<span class="phase">${esc(st.name)}</span>`,
-          `Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${aulas} aulas · ${st.months}`, st.n === cur.n ? `<span class="here">Atual</span>` : "")}</div>`;
+        const pct = stagePct(st), past = st.n < cur.n, now = st.n === cur.n;
+        return `<button class="phcard tint ${now ? "now" : ""} ${past ? "past" : ""}" style="${tint(st)}" data-act="read" data-id="stage:${st.n}">
+          <span class="phart">${art(st.n)}${now ? `<span class="here">📍 Atual</span>` : past ? `<span class="here ok">✅ Concluída</span>` : ""}</span>
+          <span class="phbody"><b class="phase">${st.emoji} ${esc(st.name)}</b><small>Etapa ${st.n} · Módulos ${st.from}–${st.to} · ${aulas} aulas · ${st.months}</small>${bar(pct, past ? "ok" : "", "ph" + st.n)}</span>
+        </button>`;
       }).join("")}
-      ${nav(`data-act="read" data-id="stage:6"`, ic("pen"), "Escrita e fala", "Etapa 6 · opcional, depois da fluência")}
+      <button class="phcard" data-act="read" data-id="stage:6"><span class="phart">${art(6)}</span><span class="phbody"><b>🗣️ Escrita e fala</b><small>Etapa 6 · opcional, depois da fluência</small></span></button>
     </div>`;
   }
   return `${top("Método", "Curso Mairo Vergara 5.0")}${seg}
-    <p class="sub pad">As fases do estudo de cada texto aparecem nos passos de cada aula: <b>Desvendar</b> (linha a linha), <b>Praticar</b> (ler + ouvir) e <b>Dominar</b> (só áudio).</p>
-    <div class="card group navlist">
-      ${M.METHOD.map((x) => nav(`data-act="read" data-id="m:${x.id}"`, ic(METHOD_ICON[x.id] || "method"), esc(x.title), esc(x.summary), "", "clamp")).join("")}
+    <p class="sub pad">As fases do estudo de cada texto aparecem nos passos de cada aula: <b>🔍 Desvendar</b> (linha a linha), <b>📖 Praticar</b> (ler + ouvir) e <b>👂 Dominar</b> (só áudio).</p>
+    <div class="mcards">
+      ${M.METHOD.map((x, k) => `<button class="mcard" data-act="read" data-id="m:${x.id}" style="--k:${k}">
+        <span class="mico">${x.icon}</span><span class="txt"><b>${esc(x.title)}</b><small>${esc(x.summary)}</small></span>${ic("right", "go")}</button>`).join("")}
     </div>`;
 }
 
@@ -803,43 +1165,57 @@ function renderHistory() {
   const first = new Date(y, m - 1, 1);
   const days = new Date(y, m, 0).getDate();
   const t = todayStr();
-  let cells = "";
+  let cells = "", mDays = 0, mXp = 0, mFull = 0;
   for (let i = 0; i < first.getDay(); i++) cells += `<span></span>`;
   for (let d = 1; d <= days; d++) {
     const ds = `${y}-${pad(m)}-${pad(d)}`;
     const p = dayProgress(ds);
-    const active = dayActive(S.days[ds]);
-    const cls = !active ? "" : p.total && p.done === p.total ? "full" : "part";
-    cells += `<button class="cal ${cls} ${ds === t ? "today" : ""}" data-act="openday" data-id="${ds}" ${ds > t ? "disabled" : ""} aria-label="${d} de ${MESES[m - 1]}${cls === "full" ? ", rotina completa" : cls === "part" ? ", parcial" : ""}">${d}</button>`;
+    const active = G.active.has(ds);
+    const full = dayActive(S.days[ds]) && p.total && p.done === p.total;
+    if (active) mDays++; if (full) mFull++; mXp += G.byDay[ds] || 0;
+    const cls = full ? "full" : active ? "part" : "";
+    cells += `<button class="cal ${cls} ${ds === t ? "today" : ""}" data-act="openday" data-id="${ds}" ${ds > t ? "disabled" : ""} aria-label="${d} de ${MESES[m - 1]}${full ? ", rotina completa" : active ? ", estudou" : ""}">${d}${full ? "<i>🔥</i>" : ""}</button>`;
   }
-  const recent = Object.keys(S.days).filter((d) => dayActive(S.days[d])).sort().reverse().slice(0, 14);
+  const recent = [...G.active].filter((d) => d <= t).sort().reverse().slice(0, 14);
   return `
   ${top("Histórico", "Toque num dia para ver ou corrigir")}
+  <div class="mstats">
+    <div><span>📅</span><b>${mDays}</b><small>dias de estudo</small></div>
+    <div><span>⭐</span><b>${fmtInt(mXp)}</b><small>XP no mês</small></div>
+    <div><span>✅</span><b>${mFull}</b><small>rotinas completas</small></div>
+  </div>
   <section class="card">
     <div class="cardhead">
       <button class="iconbtn" data-act="cal" data-n="-1" aria-label="Mês anterior">${ic("left")}</button>
-      <h3>${cap(MESES[m - 1])} ${y}</h3>
+      <h3 class="center">${cap(MESES[m - 1])} ${y}</h3>
       <button class="iconbtn" data-act="cal" data-n="1" aria-label="Próximo mês">${ic("right")}</button>
     </div>
     <div class="calgrid">${["D","S","T","Q","Q","S","S"].map((x) => `<b>${x}</b>`).join("")}${cells}</div>
-    <p class="legend"><i class="full"></i>Rotina completa <i class="part"></i>Parcial</p>
+    <p class="legend"><i class="full"></i>Rotina completa <i class="part"></i>Estudou</p>
   </section>
   <h2 class="sect">Últimos dias</h2>
   ${recent.length ? `<div class="card group navlist">${recent.map((ds) => {
-      const day = S.days[ds]; const p = dayProgress(ds); const v = day.vals || {};
-      const full = p.total && p.done === p.total;
+      const day = S.days[ds] || { vals: {} }; const p = dayProgress(ds); const v = day.vals || {};
+      const full = dayActive(S.days[ds]) && p.total && p.done === p.total;
+      const st = G.units[ds] || 0;
+      const parts = [];
+      if (p.total) parts.push(`${p.done}/${p.total} da rotina`);
+      if (st) parts.push(`${st} ${st === 1 ? "passo" : "passos"} de aula`);
+      if (Number(v.mar)) parts.push(`Mar ${v.mar} min`);
+      if (Number(v.frases)) parts.push(`${v.frases} frases`);
+      if (day.note) parts.push(esc(day.note));
       return `<button class="navrow" data-act="openday" data-id="${ds}">
-        <span class="icbox ${full ? "ok" : ""}">${ic(full ? "check" : "history")}</span>
-        <span class="txt"><b>${cap(relDate(ds))}</b><small>${p.done}/${p.total} itens${Number(v.mar) ? ` · Mar ${v.mar} min` : ""}${Number(v.frases) ? ` · ${v.frases} frases` : ""}${day.note ? ` · ${esc(day.note)}` : ""}</small></span>${ic("right", "go")}</button>`;
-    }).join("")}</div>` : `<section class="card empty">${ic("history")}<p>Nada registrado ainda.<br>Os dias que você estudar aparecem aqui.</p></section>`}`;
+        ${emo(full ? "🔥" : "📘")}
+        <span class="txt"><b>${cap(relDate(ds))}</b><small>${parts.join(" · ")}</small></span><span class="xpchip">+${fmtInt(G.byDay[ds] || 0)} XP</span>${ic("right", "go")}</button>`;
+    }).join("")}</div>` : `<section class="card empty"><span class="bigemo">🌱</span><p>Nada registrado ainda.<br>Os dias que você estudar aparecem aqui.</p></section>`}`;
 }
 
 function countsView() {
   return `<div class="reader">
     <button class="back" data-act="sub" data-id="">${ic("left")}Ajustes</button>
-    <h1 class="rtitle">Aulas por módulo</h1>
+    <h1 class="rtitle">📚 Aulas por módulo</h1>
     <p class="sub">Confira no portal quantas aulas cada módulo tem. Aulas que você já marcou nunca são apagadas.</p>
-    ${C.STAGES.map((st) => `<h2 class="sect tint" style="${tint(st)}"><span class="phase">${phIcon(st)}${esc(st.name)}</span><small>módulos ${st.from}–${st.to}</small></h2>
+    ${C.STAGES.map((st) => `<h2 class="sect tint" style="${tint(st)}"><span class="phase">${st.emoji} ${esc(st.name)}</span><small>módulos ${st.from}–${st.to}</small></h2>
       <div class="card group">${Array.from({ length: st.to - st.from + 1 }, (_, k) => {
         const n = st.from + k, v = lessonsOf(n).length;
         return `<div class="setrow cnt"><span class="txt"><b>Módulo ${n}</b>${isConfirmed(n) ? "" : `<small class="est">estimado</small>`}</span>
@@ -859,22 +1235,24 @@ function renderSettings() {
   for (let n = 1; n <= C.LAST_MODULE; n++) if (hasLessons(n)) opts.push(`<option value="${n}" ${n === S.cur.module ? "selected" : ""}>${stageOf(n).name} — Módulo ${n} (${lessonsOf(n).length} aulas)</option>`);
   let total = 0; for (let n = 1; n <= C.LAST_MODULE; n++) total += lessonsOf(n).length;
   const cloudMode = session.mode === "cloud";
+  const lv = G.level;
+  const got = badgeList(G).filter((b) => b.got).length;
   return `
   ${top("Ajustes", "")}
   <section class="card profile" style="${tint(st)}">
-    ${avatar("lg")}
-    <div><b>${esc(session.name)}</b><small>${ic(cloudMode ? "cloud" : "phone")}${cloudMode ? "Sincronizado na nuvem" : "Modo local (só neste aparelho)"}</small></div>
+    <span class="avwrap">${avatar("lg")}${lvPill(lv.L)}</span>
+    <div><b>${esc(session.name)}</b><small>${lv.emoji} ${lv.title} · ${fmtInt(G.xp)} XP · 🏅 ${got}</small><small>${ic(cloudMode ? "cloud" : "phone")}${cloudMode ? "Sincronizado na nuvem" : "Modo local (só neste aparelho)"}</small></div>
   </section>
 
   <p class="glabel">Estudo</p>
   <div class="card group">
     <label class="setrow">
-      <span class="icbox">${ic("pin")}</span>
-      <span class="txt"><b>Módulo atual</b><small>${esc(st.name)} — Módulo ${S.cur.module}</small></span>${ic("right", "go")}
+      ${emo("📍")}
+      <span class="txt"><b>Módulo atual</b><small>${st.emoji} ${esc(st.name)} — Módulo ${S.cur.module}</small></span>${ic("right", "go")}
       <select class="cover" data-field="module" aria-label="Módulo atual">${opts.join("")}</select>
     </label>
     <button class="setrow" data-act="sub" data-id="counts">
-      <span class="icbox">${ic("list")}</span>
+      ${emo("📚")}
       <span class="txt"><b>Aulas por módulo</b><small>${total} aulas em ${C.LAST_MODULE} módulos</small></span>${ic("right", "go")}
     </button>
   </div>
@@ -882,52 +1260,82 @@ function renderSettings() {
 
   <p class="glabel">Dados</p>
   <div class="card group">
-    <button class="setrow" data-act="export"><span class="icbox">${ic("download")}</span><span class="txt"><b>Exportar meus dados</b></span></button>
-    <label class="setrow"><span class="icbox">${ic("upload")}</span><span class="txt"><b>Importar backup</b></span><input type="file" accept="application/json" data-field="import" hidden></label>
+    <button class="setrow" data-act="export">${emo("💾")}<span class="txt"><b>Exportar meus dados</b></span></button>
+    <label class="setrow">${emo("📥")}<span class="txt"><b>Importar backup</b></span><input type="file" accept="application/json" data-field="import" hidden></label>
   </div>
   <p class="foot">O backup é um arquivo com todos os seus registros.</p>
 
   <p class="glabel">Sobre</p>
   <div class="card group">
-    <button class="setrow" data-act="tab" data-id="method"><span class="icbox">${ic("method")}</span><span class="txt"><b>Como funciona o método</b></span>${ic("right", "go")}</button>
+    <button class="setrow" data-act="tab" data-id="method">${emo("🧠")}<span class="txt"><b>Como funciona o método</b></span>${ic("right", "go")}</button>
+    <button class="setrow" data-act="tab" data-id="progress">${emo("🏅")}<span class="txt"><b>Níveis e conquistas</b><small>Passo +${XPV.step} · aula +${XPV.lesson} · módulo +${XPV.module} · fase +${XPV.phase} XP</small></span>${ic("right", "go")}</button>
   </div>
-  <p class="foot">Cada módulo tem várias aulas. Na Fundação e na Mineração, cada aula tem os passos do estudo do texto (áudio, vídeo, Desvendar, Praticar, Dominar, Playlist e, na Fundação, Anki) e só fica verde com todos feitos.</p>
+  <p class="foot">Cada módulo tem várias aulas. Na Fundação e na Mineração, cada aula tem os passos do estudo do texto (áudio, vídeo, Desvendar, Praticar, Dominar, Playlist e, na Fundação, Anki) e só fica verde com todos feitos. O XP e as medalhas são calculados a partir do que você marca.</p>
 
   <p class="glabel">Conta</p>
   <div class="card group">
-    <button class="setrow ${cloudMode ? "danger" : ""}" data-act="logout"><span class="icbox">${ic(cloudMode ? "logout" : "users")}</span><span class="txt"><b>${cloudMode ? "Sair da conta" : "Trocar de perfil"}</b></span></button>
+    <button class="setrow ${cloudMode ? "danger" : ""}" data-act="logout">${emo(cloudMode ? "🚪" : "👥")}<span class="txt"><b>${cloudMode ? "Sair da conta" : "Trocar de perfil"}</b></span></button>
   </div>`;
 }
 
 function celebrateView() {
-  const st = C.STAGES.find((s) => s.n === celebrate);
-  if (!st) return "";
-  return `<div class="celebrate tint" style="${tint(st)}" role="dialog" aria-label="Nova fase: ${esc(st.name)}">
+  const c = celebrate;
+  const st = c.phase ? C.STAGES.find((s) => s.n === c.phase) : stageOf(S.cur.module);
+  const bl = badgeList(G).filter((b) => c.badges.includes(b.id));
+  const lv = levelOf(G.xp);
+  let head = "", over = "", title = "", text = "";
+  if (c.phase) {
+    head = `<div class="cart">${art(st.n)}</div>`;
+    over = `Nova fase · Etapa ${st.n}`; title = `Bem-vindo à fase ${st.emoji} ${esc(st.name)}`; text = `${esc(st.resumo)}<br><b>Módulos ${st.from}–${st.to} · ${st.months}</b>`;
+  } else if (c.level) {
+    head = `<span class="hex big"><b>${c.level}</b><small>nível</small></span>`;
+    over = "Subiu de nível!"; title = `${lv.emoji} ${lv.title}`; text = `Você chegou ao nível ${c.level}. Continue assim! Faltam ${fmtInt(lv.toNext)} XP para ${lv.next[1]} ${lv.next[0]}.`;
+  } else {
+    head = bl.length === 1 ? medal(bl[0], "xl") : `<div class="mrow">${bl.map((b) => medal(b, "lg")).join("")}</div>`;
+    over = bl.length === 1 ? `Medalha de ${TIER[bl[0].tier]}` : "Novas conquistas";
+    title = bl.length === 1 ? esc(bl[0].name) : `${bl.length} medalhas desbloqueadas!`;
+    text = bl.length === 1 ? esc(bl[0].desc) : bl.map((b) => esc(b.name)).join(" · ");
+  }
+  const extras = [];
+  if ((c.phase) && c.level) extras.push(`<span class="cpill">⬆️ Nível ${c.level} · ${lv.emoji} ${lv.title}</span>`);
+  if ((c.phase || c.level) && bl.length) extras.push(...bl.map((b) => `<span class="cpill">${b.e} ${esc(b.name)}</span>`));
+  return `<div class="celebrate tint" style="${tint(st)}" role="dialog" aria-label="${title.replace(/<[^>]+>/g, "")}">
+    <div class="rays"></div>
     <div class="cbox">
-      <span class="cicon">${phIcon(st)}</span>
-      <p class="over">Nova fase · Etapa ${st.n}</p>
-      <h2>Bem-vindo à fase ${esc(st.name)}</h2>
-      <p>${esc(st.resumo)}</p>
-      <p class="meta">Módulos ${st.from}–${st.to} · ${st.months}</p>
-      <button class="primary" data-act="celebok">Começar</button>
+      ${head}
+      <p class="over">${over}</p>
+      <h2>${title}</h2>
+      <p>${text}</p>
+      ${extras.length ? `<div class="pills">${extras.join("")}</div>` : ""}
+      <button class="primary" data-act="celebok">${c.phase ? "Começar 🚀" : "Continuar 🎉"}</button>
     </div>
   </div>`;
 }
 
-function shell(inner) {
+function shell(inner, enter) {
   const tabs = [["today", "Hoje"], ["progress", "Progresso"], ["method", "Método"], ["history", "Histórico"], ["settings", "Ajustes"]];
-  return `<main class="v-${view}">${inner}</main>
+  return `<main class="v-${view} ${enter ? "enter" : ""}">${inner}</main>
   <nav><div>${tabs.map(([id, lb]) => `<button class="${view === id ? "on" : ""}" data-act="tab" data-id="${id}" ${view === id ? 'aria-current="page"' : ""}><span class="pill">${ICON[id]}</span><span>${lb}</span></button>`).join("")}</div></nav>
   ${celebrate ? celebrateView() : ""}`;
 }
 
+function countUp(el) {
+  const to = Number(el.dataset.count), t0 = performance.now(), dur = 700;
+  if (!to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const step = (t) => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = fmtInt(to * e); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
 function render() {
   if (!session || !S) return;
+  G = game();
   const fn = { today: renderToday, progress: renderProgress, method: renderMethod, history: renderHistory, settings: renderSettings }[view];
+  const key = view + reading + settingsSub;
+  const enter = key !== lastView; lastView = key;
   const keep = window.scrollY;
   const kept = [...document.querySelectorAll(".sheet textarea, .sheet input")].map((e) => e.value);
   document.documentElement.style.cssText = tint(stageOf(S.cur.module));
-  $app.innerHTML = shell(fn());
+  $app.innerHTML = shell(fn(), enter);
   [...document.querySelectorAll(".sheet textarea, .sheet input")].forEach((e, i) => { if (kept[i] != null) e.value = kept[i]; });
   window.scrollTo(0, keep);
   // anima anéis e barras do valor anterior até o novo
@@ -935,6 +1343,7 @@ function render() {
     $app.querySelectorAll("[data-to]").forEach((e) => { e.style.strokeDashoffset = e.dataset.to; });
     $app.querySelectorAll("[data-w]").forEach((e) => { e.style.width = e.dataset.w + "%"; });
   }));
+  if (enter) $app.querySelectorAll("[data-count]").forEach(countUp);
   if ($app.querySelector(".ring.pop")) buzz([15, 30, 15]);
 }
 
@@ -944,7 +1353,8 @@ function startSession(sess, state) {
   S = state || newState();
   S.days ||= {}; S.mods ||= {}; S.cur ||= { module: 1 };
   normalizeState();
-  view = "today"; viewDate = todayStr(); editing = null;
+  view = "today"; viewDate = todayStr(); editing = null; celebrate = null; badgeOpen = "";
+  resetRewards();
   if (session.mode === "local") localStore.save(session.id, S);
   render();
 }
@@ -953,7 +1363,7 @@ function entryHead(sub) {
   return `<img class="logo" src="icons/logo.png" alt="" width="88" height="88">
     <h1>Diário Vergara 5.0</h1>
     <p class="sub">${sub}</p>
-    <div class="entry-phases">${C.STAGES.map((st) => `<span class="tint" style="${tint(st)}">${phIcon(st)}${esc(st.name)}</span>`).join("")}</div>`;
+    <div class="entry-phases">${C.STAGES.map((st, k) => `<span class="tint" style="${tint(st)};--k:${k}">${art(st.n)}<b>${esc(st.name)}</b></span>`).join("")}</div>`;
 }
 
 const profileBtn = (p, i, attr) => `<button class="pcard" ${attr}="${i}"><span class="avatar">${esc(p.charAt(0))}</span><b>${esc(p)}</b>${ic("right", "go")}</button>`;
@@ -1004,7 +1414,7 @@ async function afterAuth(user) {
     if (!data) { if (first) { first = false; renderLogin("", true); } return; }
     const editingField = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
     if (first) { first = false; startSession({ mode: "cloud", id: user.uid, name: data.name }, data.state); }
-    else if (!editingField && !drag && !editing) { S = data.state; S.days ||= {}; S.mods ||= {}; normalizeState(); render(); }
+    else if (!editingField && !drag && !editing) { S = data.state; S.days ||= {}; S.mods ||= {}; normalizeState(); resetRewards(); render(); }
   });
 }
 
@@ -1018,6 +1428,7 @@ function paintRow(row, val) {
 }
 
 document.addEventListener("pointerdown", (e) => {
+  lastPt = { x: e.clientX, y: e.clientY };
   if (!S) return;
   const th = e.target.closest(".thumb");
   if (th) {
@@ -1122,7 +1533,7 @@ document.addEventListener("click", (e) => {
   const p = e.target.closest("[data-profile]");
   if (p) { const name = C.PROFILES[Number(p.dataset.profile)]; const id = name.split(" ")[0].toLowerCase(); localStorage.setItem(LS + "last", id); startSession({ mode: "local", id, name }, localStore.load(id)); return; }
   const pn = e.target.closest("[data-pickname]");
-  if (pn) { const name = C.PROFILES[Number(pn.dataset.pickname)]; session = { mode: "cloud", id: pendingUser.uid, name }; S = newState(); persist(); render(); return; }
+  if (pn) { const name = C.PROFILES[Number(pn.dataset.pickname)]; session = { mode: "cloud", id: pendingUser.uid, name }; S = newState(); resetRewards(); persist(); render(); return; }
   if (e.target.closest("[data-reset]")) {
     const em = document.querySelector("#login [name=email]").value.trim();
     if (!em) { renderLogin("Digite seu e-mail e toque em “Esqueci a senha”."); return; }
@@ -1156,7 +1567,7 @@ document.addEventListener("change", (e) => {
         const data = JSON.parse(t);
         if (!data.state || !data.state.days) throw new Error("arquivo inválido");
         if (!confirm("Substituir TODOS os seus registros atuais pelo backup?")) return;
-        S = data.state; persist(); render(); toast("Backup importado ✅");
+        S = data.state; persist(); resetRewards(); render(); toast("Backup importado ✅");
       } catch { toast("Arquivo de backup inválido."); }
     });
   } else {
