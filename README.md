@@ -5,9 +5,13 @@ Uso individual para duas pessoas (Pedro Neiva e Karoline Alcantara): cada um tem
 progresso, marcado com simples checks.
 
 ## O que o app faz
-- **Hoje**: mostra etapa/módulo atuais, onde você parou, o checklist do módulo
-  (áudio → vídeo → linha a linha → texto+áudio → só áudio → Playlist → Anki) e a rotina
-  diária (Anki, Playlist, Mar em minutos, frases mineradas) conforme a etapa.
+- **Hoje**: etapa/módulo atuais, onde você parou, a **lista de aulas do módulo** (toque, arraste a
+  linha para a direita ou deslize sobre as bolinhas para marcar várias) e a rotina diária (Anki,
+  Playlist, Mar em minutos, frases mineradas). Nas aulas de estudo de texto (📖) abrem os 7 passos
+  (áudio → vídeo → linha a linha → texto+áudio → só áudio → Playlist → Anki). Ao marcar todas as
+  aulas, deslize para concluir o módulo.
+  O curso tem 314 aulas (95/65/69/41/14/30 por etapa); a divisão por módulo não é pública, então
+  o app começa com uma estimativa e você cola os títulos reais em *Editar aulas*.
 - **Progresso**: metas oficiais de cada etapa (frases no Anki, horas e dias de Mar...).
 - **Histórico**: calendário e lista dos dias estudados (dá para corrigir dias anteriores).
 - **Ajustes**: corrigir o módulo atual, exportar/importar backup, sair.

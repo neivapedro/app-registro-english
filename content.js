@@ -92,5 +92,10 @@
     ],
   };
 
-  window.CIMV = { PROFILES, STAGES, TEXT_STEPS, ANKI_STEP, AULAS_STEP, MODULE_NOTES, GOALS, ANKI_TARGET: 10000, ANKI_MONO_TARGET: 7000, LAST_MODULE: 40 };
+  // Aulas por etapa (fonte: "Estrutura e carga horária dos cursos", central de ajuda oficial).
+  // Total: 314 aulas. A divisão por módulo não é publicada: o app distribui por igual e
+  // você ajusta cada módulo colando os títulos reais das aulas (Editar aulas).
+  const LESSONS_PER_STAGE = { 1: 95, 2: 65, 3: 69, 4: 41, 5: 14, 6: 30 };
+
+  window.CIMV = { PROFILES, LESSONS_PER_STAGE, STAGES, TEXT_STEPS, ANKI_STEP, AULAS_STEP, MODULE_NOTES, GOALS, ANKI_TARGET: 10000, ANKI_MONO_TARGET: 7000, LAST_MODULE: 40 };
 })();

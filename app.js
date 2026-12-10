@@ -10,17 +10,18 @@ const parseDate = (s) => { const [y, m, d] = s.split("-").map(Number); return ne
 const addDays = (s, n) => { const d = parseDate(s); d.setDate(d.getDate() + n); return dateStr(d); };
 const MESES = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
 const DIAS = ["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const br = (s) => { const [y, m, d] = s.split("-"); return `${d}/${m}`; };
+const br = (s) => { const [, m, d] = s.split("-"); return `${d}/${m}`; };
 function relDate(s) {
   const t = todayStr();
   if (s === t) return "hoje";
   if (s === addDays(t, -1)) return "ontem";
-  if (s === addDays(t, 1)) return "amanhã";
   return `${DIAS[parseDate(s).getDay()]}, ${br(s)}`;
 }
 const fmtNum = (n) => (Math.round(n * 10) / 10).toString().replace(".", ",");
 const firstName = (n) => (n || "").split(" ")[0];
+const buzz = (ms = 12) => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 
 function toast(msg) {
   const t = document.getElementById("toast");
@@ -30,14 +31,36 @@ function toast(msg) {
   toast._t = setTimeout(() => t.classList.remove("show"), 2800);
 }
 
+function burst() {
+  const em = ["🎉", "✨", "🌟", "💚", "🎊"];
+  for (let i = 0; i < 26; i++) {
+    const s = document.createElement("span");
+    s.className = "confetti";
+    s.textContent = em[i % em.length];
+    s.style.left = 50 + (Math.random() - 0.5) * 30 + "vw";
+    s.style.setProperty("--dx", (Math.random() - 0.5) * 120 + "vw");
+    s.style.setProperty("--dy", -(30 + Math.random() * 50) + "vh");
+    s.style.setProperty("--rot", Math.random() * 720 - 360 + "deg");
+    s.style.animationDelay = Math.random() * 120 + "ms";
+    document.body.appendChild(s);
+    setTimeout(() => s.remove(), 1700);
+  }
+}
+
 /* ───────────────────────── metodologia ───────────────────────── */
 const stageOf = (mod) => C.STAGES.find((s) => mod >= s.from && mod <= s.to) || C.STAGES[C.STAGES.length - 1];
 
-function moduleSteps(mod) {
-  const st = stageOf(mod).n;
-  if (st === 1) return [...C.TEXT_STEPS, C.ANKI_STEP];
-  if (st === 2) return [...C.TEXT_STEPS];
-  return [C.AULAS_STEP];
+// passos de um texto estudado (etapas 1 e 2)
+function subSteps(n) {
+  const st = stageOf(n).n;
+  return st === 1 ? [...C.TEXT_STEPS, C.ANKI_STEP] : [...C.TEXT_STEPS];
+}
+
+function defaultCount(n) {
+  const st = stageOf(n);
+  const total = C.LESSONS_PER_STAGE[st.n];
+  const mods = st.to - st.from + 1;
+  return Math.floor(total / mods) + (n - st.from < total % mods ? 1 : 0);
 }
 
 function dailyItems(mod) {
@@ -47,7 +70,7 @@ function dailyItems(mod) {
   const MAR = { id: "mar", type: "minutes", label: "Mar de hoje", hint: "Áudio e legenda em inglês. Meta: 60 min.", target: 60, unit: "min" };
   const mine = (mono) => ({ id: "frases", type: "count", label: mono ? "Frases monolíngues mineradas" : "Frases mineradas", hint: "Meta: 10 frases i+1 por dia.", target: 10, unit: "frases" });
   switch (st) {
-    case 1: return [ANKI, PLAYLIST, { id: "frases", type: "count", label: "Frases adicionadas ao Anki", hint: "Opcional: serve para contar rumo às ~680 da etapa.", target: null, unit: "frases" }];
+    case 1: return [ANKI, PLAYLIST, { id: "frases", type: "count", label: "Frases adicionadas ao Anki", hint: "Opcional: conta rumo às ~680 da etapa.", target: null, unit: "frases" }];
     case 2: return [ANKI, PLAYLIST, mine(false)];
     case 3: return mod === 15 ? [MAR, ANKI] : [MAR, mine(false), ANKI];
     case 4:
@@ -58,30 +81,43 @@ function dailyItems(mod) {
   }
 }
 
-const allStepDefs = () => [...C.TEXT_STEPS, C.ANKI_STEP, C.AULAS_STEP];
-const stepLabel = (id) => (allStepDefs().find((s) => s.id === id) || { label: id }).label;
-
 /* ───────────────────────── estado ───────────────────────── */
 let S = null;          // estado do usuário logado
 let session = null;    // { mode: "local"|"cloud", id, name }
 let view = "today";
 let viewDate = todayStr();
 let calMonth = todayStr().slice(0, 7);
-let cloud = null;      // módulo da nuvem (quando configurado)
+let cloud = null;
 let cloudError = "";
+let editing = null;    // módulo em edição (lista de aulas)
 
-const newState = () => ({ v: 1, createdAt: todayStr(), cur: { module: 1 }, mods: {}, days: {} });
+const newState = () => ({ v: 2, createdAt: todayStr(), cur: { module: 1 }, mods: {}, days: {} });
 
 const blankDay = () => ({ stage: stageOf(S.cur.module).n, module: S.cur.module, checks: {}, vals: {}, note: "" });
-function getDay(date) { return S.days[date] || blankDay(); }
+const getDay = (date) => S.days[date] || blankDay();
 function ensureDay(date) {
   if (!S.days[date]) S.days[date] = blankDay();
   const d = S.days[date];
   d.checks ||= {}; d.vals ||= {};
   return d;
 }
-function getMod(n) { return S.mods[n] || { steps: {}, done: null }; }
-function ensureMod(n) { S.mods[n] ||= { steps: {}, done: null }; S.mods[n].steps ||= {}; return S.mods[n]; }
+
+// Aulas do módulo: criadas sob demanda com a quantidade estimada.
+function ensureMod(n) {
+  S.mods[n] ||= {};
+  const m = S.mods[n];
+  if (!Array.isArray(m.lessons)) {
+    const was = m.done || null;   // compatibilidade com a versão anterior
+    m.lessons = Array.from({ length: defaultCount(n) }, () => ({ t: "", done: was, kind: "aula", sub: {} }));
+    delete m.steps;
+  }
+  return m;
+}
+const lessonsOf = (n) => (S.mods[n] && Array.isArray(S.mods[n].lessons)) ? S.mods[n].lessons
+  : Array.from({ length: defaultCount(n) }, () => ({ t: "", done: (S.mods[n] && S.mods[n].done) || null, kind: "aula", sub: {} }));
+const lessonDone = (l) => !!l.done;
+const modProgress = (n) => { const L = lessonsOf(n); return { done: L.filter(lessonDone).length, total: L.length }; };
+const modComplete = (n) => { const p = modProgress(n); return p.total > 0 && p.done === p.total; };
 
 function itemValue(item, day) { return item.type === "check" ? !!day.checks[item.id] : Number(day.vals[item.id] || 0); }
 function itemDone(item, day) {
@@ -92,25 +128,23 @@ function itemDone(item, day) {
 function dayActive(day) {
   return !!day && (Object.values(day.checks || {}).some(Boolean) || Object.values(day.vals || {}).some((v) => Number(v) > 0));
 }
+function dailyItemsForDay(day) {
+  const st = C.STAGES.find((s) => s.n === day.stage) || stageOf(S.cur.module);
+  return dailyItems(day.module || st.from);
+}
 function dayProgress(date) {
   const day = S.days[date];
   if (!day) return { done: 0, total: 0 };
   const items = dailyItemsForDay(day);
   return { done: items.filter((i) => itemDone(i, day)).length, total: items.length };
 }
-// itens da rotina conforme a etapa registrada no dia
-function dailyItemsForDay(day) {
-  const st = C.STAGES.find((s) => s.n === day.stage) || stageOf(S.cur.module);
-  return dailyItems(day.module || st.from);
-}
 
-/* métricas para metas */
 function metric(name, stage) {
   const days = Object.values(S.days);
   const inStage = days.filter((d) => d.stage === stage.n);
   const sum = (arr, k) => arr.reduce((a, d) => a + Number((d.vals || {})[k] || 0), 0);
   switch (name) {
-    case "modulos": { let c = 0; for (let n = stage.from; n <= stage.to; n++) if (getMod(n).done) c++; return c; }
+    case "modulos": { let c = 0; for (let n = stage.from; n <= stage.to; n++) if ((S.mods[n] && S.mods[n].done)) c++; return c; }
     case "frases": return sum(inStage, "frases");
     case "frasesTotal": return sum(days, "frases");
     case "marH": return sum(inStage, "mar") / 60;
@@ -132,14 +166,14 @@ function lastActivity() {
   const t = todayStr();
   const dates = new Set();
   for (const [d, day] of Object.entries(S.days)) if (dayActive(day)) dates.add(d);
-  for (const m of Object.values(S.mods)) for (const d of Object.values(m.steps || {})) dates.add(d);
+  for (const m of Object.values(S.mods)) for (const l of m.lessons || []) { if (l.done) dates.add(l.done); }
   const sorted = [...dates].filter((d) => d <= t).sort();
   if (!sorted.length) return null;
   const last = sorted[sorted.length - 1];
   const parts = [];
   for (const [n, m] of Object.entries(S.mods)) {
-    const ids = Object.entries(m.steps || {}).filter(([, d]) => d === last).map(([id]) => stepLabel(id));
-    if (ids.length) parts.push(`Módulo ${n}: ${ids.length > 2 ? ids.length + " passos" : ids.join(", ")}`);
+    const c = (m.lessons || []).filter((l) => l.done === last).length;
+    if (c) parts.push(`Módulo ${n}: ${c} aula${c > 1 ? "s" : ""}`);
   }
   const day = S.days[last];
   if (day) {
@@ -165,7 +199,7 @@ function persist() {
       else await cloud.save(session.id, session.name, S);
     } catch (e) { console.error(e); toast("Não foi possível salvar agora (será reenviado)."); }
   }, 300);
-  if (session.mode === "local") localStore.save(session.id, S); // grava já no local, sem esperar
+  if (session.mode === "local") localStore.save(session.id, S);
 }
 function update(fn) { fn(S); persist(); render(); }
 
@@ -187,7 +221,6 @@ async function initCloud(cfg) {
     signOut: () => { if (unsub) unsub(); return authM.signOut(auth); },
     reset: (e) => authM.sendPasswordResetEmail(auth, e),
     save: (uid, name, st) => fsM.setDoc(fsM.doc(db, "users", uid), { name, state: st }),
-    // assina o documento; chama cb(data|null) a cada mudança vinda do servidor
     watch: (uid, cb) => {
       if (unsub) unsub();
       unsub = fsM.onSnapshot(fsM.doc(db, "users", uid), (snap) => { if (!snap.metadata.hasPendingWrites) cb(snap.exists() ? snap.data() : null); });
@@ -195,24 +228,31 @@ async function initCloud(cfg) {
   };
 }
 
-/* ───────────────────────── ações ───────────────────────── */
-function act(name, el) {
-  const id = el.dataset.id;
-  switch (name) {
-    case "tab": view = id; if (id === "today") viewDate = todayStr(); render(); window.scrollTo(0, 0); break;
-    case "step": update((s) => {
-      const m = ensureMod(s.cur.module);
-      if (m.steps[id]) delete m.steps[id]; else m.steps[id] = todayStr();
-      if (m.done && !moduleSteps(s.cur.module).every((x) => m.steps[x.id])) m.done = null;
-    }); break;
-    case "check": update((s) => { const d = ensureDay(viewDate); d.checks[id] = !d.checks[id]; }); break;
-    case "add": update((s) => { const d = ensureDay(viewDate); d.vals[id] = Math.max(0, Number(d.vals[id] || 0) + Number(el.dataset.n)); }); break;
-    case "date": viewDate = addDays(viewDate, Number(el.dataset.n)); if (viewDate > todayStr()) viewDate = todayStr(); render(); break;
-    case "advance": advance(); break;
-    case "cal": { const [y, m] = calMonth.split("-").map(Number); const d = new Date(y, m - 1 + Number(el.dataset.n), 1); calMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); break; }
-    case "openday": viewDate = id; view = "today"; render(); window.scrollTo(0, 0); break;
-    case "export": exportData(); break;
-    case "logout": logout(); break;
+/* ───────────────────────── marcações ───────────────────────── */
+// Aplica um valor (feito / não feito) a uma linha marcável.
+function applyRow(s, row, val) {
+  const kind = row.dataset.k;
+  const today = todayStr();
+  if (kind === "lesson") {
+    const n = s.cur.module, L = ensureMod(n).lessons[Number(row.dataset.i)];
+    if (!L) return;
+    L.done = val ? (L.done || today) : null;
+    if (L.kind === "texto") {
+      L.sub = {};
+      if (val) for (const st of subSteps(n)) L.sub[st.id] = today;
+    }
+    const m = s.mods[n];
+    if (m.done && !m.lessons.every(lessonDone)) m.done = null;
+  } else if (kind === "sub") {
+    const n = s.cur.module, m = ensureMod(n), L = m.lessons[Number(row.dataset.i)];
+    if (!L) return;
+    L.sub ||= {};
+    if (val) L.sub[row.dataset.id] = today; else delete L.sub[row.dataset.id];
+    const all = subSteps(n).every((st) => L.sub[st.id]);
+    L.done = all ? (L.done || today) : null;
+    if (m.done && !m.lessons.every(lessonDone)) m.done = null;
+  } else if (kind === "daily") {
+    ensureDay(viewDate).checks[row.dataset.id] = val;
   }
 }
 
@@ -225,20 +265,59 @@ function advance() {
       const msg = "Você está concluindo a etapa " + stage.n + " (" + stage.name + "), mas ainda faltam metas:\n\n" +
         unmet.map((g) => `• ${g.label}: ${fmtNum(metric(g.m, stage))} de ${g.t}`).join("\n") +
         "\n\nA metodologia recomenda cumprir tudo antes de avançar. Avançar mesmo assim?";
-      if (!confirm(msg)) return;
+      if (!confirm(msg)) { render(); return; }
     }
   }
   update((s) => {
     const m = ensureMod(cur);
     m.done = todayStr();
-    for (const st of moduleSteps(cur)) m.steps[st.id] ||= todayStr();
+    for (const l of m.lessons) l.done ||= todayStr();
     s.cur.module = Math.min(C.LAST_MODULE, cur + 1);
   });
+  burst(); buzz([20, 40, 20]);
   const next = stageOf(S.cur.module);
   if (next.n !== stage.n) toast(`Nova etapa: ${next.n} – ${next.name} 🎉`);
   else if (cur === C.LAST_MODULE) toast("Último módulo concluído! 🎉");
   else toast(`Módulo ${cur} concluído ✅`);
   window.scrollTo(0, 0);
+}
+
+/* ───────────────────────── ações (cliques em botões) ───────────────────────── */
+function act(name, el) {
+  const id = el.dataset.id, i = Number(el.dataset.i);
+  switch (name) {
+    case "tab": view = id; if (id === "today") viewDate = todayStr(); render(); window.scrollTo(0, 0); break;
+    case "add": update((s) => { const d = ensureDay(viewDate); d.vals[id] = Math.max(0, Number(d.vals[id] || 0) + Number(el.dataset.n)); }); buzz(8); break;
+    case "date": viewDate = addDays(viewDate, Number(el.dataset.n)); if (viewDate > todayStr()) viewDate = todayStr(); render(); break;
+    case "kind": update((s) => { const L = ensureMod(s.cur.module).lessons[i]; L.kind = L.kind === "texto" ? "aula" : "texto"; L.open = L.kind === "texto"; L.sub = {}; if (L.kind === "texto") L.done = null; }); buzz(); break;
+    case "open": update((s) => { const L = ensureMod(s.cur.module).lessons[i]; L.open = !L.open; }); break;
+    case "edit": editing = S.cur.module; ensureMod(editing); render(); break;
+    case "closeedit": editing = null; render(); break;
+    case "saveedit": saveEdit(); break;
+    case "addlesson": update((s) => { ensureMod(s.cur.module).lessons.push({ t: "", done: null, kind: "aula", sub: {} }); }); break;
+    case "cal": { const [y, m] = calMonth.split("-").map(Number); const d = new Date(y, m - 1 + Number(el.dataset.n), 1); calMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); break; }
+    case "openday": viewDate = id; view = "today"; render(); window.scrollTo(0, 0); break;
+    case "export": exportData(); break;
+    case "logout": logout(); break;
+  }
+}
+
+function saveEdit() {
+  const n = editing;
+  const titles = document.getElementById("ed-titles").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  const count = Math.max(1, Math.min(200, Math.floor(Number(document.getElementById("ed-count").value) || 0)));
+  update((s) => {
+    const m = ensureMod(n);
+    const old = m.lessons;
+    const size = titles.length || count;
+    m.lessons = Array.from({ length: size }, (_, i) => {
+      const o = old[i] || { done: null, kind: "aula", sub: {} };
+      return { ...o, t: titles[i] || (titles.length ? "" : o.t || "") };
+    });
+    if (m.done && !m.lessons.every(lessonDone)) m.done = null;
+  });
+  editing = null; render();
+  toast("Lista de aulas atualizada ✅");
 }
 
 function exportData() {
@@ -257,24 +336,40 @@ async function logout() {
   if (cloud) renderLogin(); else renderProfiles();
 }
 
-/* ───────────────────────── telas ───────────────────────── */
+/* ───────────────────────── componentes ───────────────────────── */
+const ICON = {
+  today: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
+  progress: '<svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-7"/></svg>',
+  history: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/></svg>',
+  chev: '<svg viewBox="0 0 24 24"><path d="M8 10l4 4 4-4"/></svg>',
+  book: '<svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.7 4.5 5v12c2.5-.3 5.5 0 7.5 1.5 2-1.5 5-1.8 7.5-1.5V5C17 4.7 14 5 12 6.5zM12 6.5v12"/></svg>',
+};
+
 function bar(pct, cls = "") {
   return `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>`;
 }
 
-function checkRow(attrs, done, label, hint, extra = "") {
-  return `<button class="row ${done ? "done" : ""}" ${attrs}>
-    <span class="box">${done ? "✓" : ""}</span>
-    <span class="txt"><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ""}${extra}</span>
-  </button>`;
+function ring(pct, label, sub) {
+  const r = 34, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, pct));
+  return `<div class="ring"><svg viewBox="0 0 80 80"><circle class="rt" cx="40" cy="40" r="${r}"/><circle class="rp" cx="40" cy="40" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p / 100)}"/></svg><div><b>${label}</b><small>${sub}</small></div></div>`;
+}
+
+// linha marcável (toque, arraste para a direita ou arraste sobre a bolinha)
+function row({ k, id = "", i = "", done, title, hint = "", extra = "", right = "", cls = "" }) {
+  return `<div class="swipe ${done ? "done" : ""} ${cls}" data-k="${k}" data-id="${esc(id)}" data-i="${i}" data-s="${done ? 1 : 0}" role="checkbox" aria-checked="${done}" tabindex="0">
+    <span class="hit"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span></span>
+    <span class="txt"><b>${esc(title)}</b>${hint ? `<small>${esc(hint)}</small>` : ""}${extra}</span>
+    ${right}
+  </div>`;
 }
 
 function numRow(item, day) {
   const v = Number(day.vals[item.id] || 0);
   const done = itemDone(item, day);
   const chips = item.type === "minutes" ? [15, 30, 60] : [1, 5, 10];
-  return `<div class="row numrow ${done ? "done" : ""}">
-    <span class="box">${done ? "✓" : ""}</span>
+  return `<div class="numrow ${done ? "done" : ""}">
+    <span class="hit"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span></span>
     <span class="txt"><b>${esc(item.label)}</b>${item.hint ? `<small>${esc(item.hint)}</small>` : ""}
       <span class="numctl">
         <input type="number" inputmode="numeric" min="0" step="1" value="${v}" data-field="${item.id}" aria-label="${esc(item.label)}">
@@ -286,20 +381,62 @@ function numRow(item, day) {
   </div>`;
 }
 
+function slider(label) {
+  return `<div class="slide" data-slide><span class="label">${esc(label)}</span><span class="thumb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></span></div>`;
+}
+
+/* ───────────────────────── telas ───────────────────────── */
+function lessonCard() {
+  const cur = S.cur.module;
+  const stage = stageOf(cur);
+  const L = lessonsOf(cur);
+  const p = modProgress(cur);
+  const text = stage.n <= 2;
+  const note = C.MODULE_NOTES[cur] || "";
+  const rows = L.map((l, i) => {
+    const title = l.t || `Aula ${i + 1}`;
+    const isText = text && l.kind === "texto";
+    const right = text
+      ? `<span class="acts">
+          <button class="mini ${isText ? "on" : ""}" data-act="kind" data-i="${i}" title="Marcar como aula de estudo de texto" aria-label="Aula de estudo de texto">${ICON.book}</button>
+          ${isText ? `<button class="mini ${l.open ? "on" : ""}" data-act="open" data-i="${i}" aria-label="Mostrar passos">${ICON.chev}</button>` : ""}
+        </span>` : "";
+    let html = row({ k: "lesson", i, done: lessonDone(l), title, hint: isText ? "Estudo de texto · 7 passos" : "", right, extra: l.done ? `<small class="when">feito ${relDate(l.done)}</small>` : "" });
+    if (isText && l.open) {
+      html += `<div class="subs">${subSteps(cur).map((st, j) => row({ k: "sub", i, id: st.id, done: !!(l.sub || {})[st.id], title: `${j + 1}. ${st.label}`, hint: st.hint, cls: "sub" })).join("")}</div>`;
+    }
+    return html;
+  }).join("");
+  const next = L.findIndex((l) => !lessonDone(l));
+  return `
+  <section class="card">
+    <div class="cardhead">
+      <div><h3>Módulo ${cur} · aulas</h3><p class="muted">${p.total - p.done === 0 ? "Todas as aulas concluídas" : `Próxima: ${esc(L[next].t || `Aula ${next + 1}`)}`}</p></div>
+      <span class="count">${p.done}/${p.total}</span>
+    </div>
+    ${bar(p.total ? (p.done / p.total) * 100 : 0, p.done === p.total ? "ok" : "")}
+    ${note ? `<p class="note">💡 ${esc(note)}</p>` : ""}
+    <p class="tip">👉 Toque, arraste a linha para a direita ou deslize o dedo sobre as bolinhas para marcar várias de uma vez.</p>
+    <div class="list">${rows}</div>
+    <div class="cardfoot">
+      <button class="chip" data-act="addlesson">＋ Aula</button>
+      <button class="chip" data-act="edit">✏️ Editar aulas</button>
+    </div>
+    ${modComplete(cur) ? slider(cur === C.LAST_MODULE ? "Deslize para concluir o curso" : `Deslize para concluir o módulo ${cur}`) : ""}
+  </section>`;
+}
+
 function renderToday() {
   const cur = S.cur.module;
   const stage = stageOf(cur);
-  const steps = moduleSteps(cur);
-  const mod = getMod(cur);
-  const doneCount = steps.filter((x) => mod.steps[x.id]).length;
-  const allDone = doneCount === steps.length;
   const last = lastActivity();
   const sk = streak();
   const day = getDay(viewDate);
   const items = S.days[viewDate] ? dailyItemsForDay(day) : dailyItems(cur);
   const isToday = viewDate === todayStr();
+  const p = modProgress(cur);
+  const now = new Date();
 
-  // pendências de ontem
   let pend = "";
   const yest = addDays(todayStr(), -1);
   if (isToday && S.days[yest] && dayActive(S.days[yest])) {
@@ -307,86 +444,96 @@ function renderToday() {
     const miss = dailyItemsForDay(yd).filter((i) => !itemDone(i, yd));
     if (miss.length) pend = `<p class="pend">Ontem ficou faltando: ${miss.map((m) => esc(m.label)).join(", ")}.</p>`;
   }
-
-  const hasNote = MODULE_NOTE(cur);
   const dailyDone = items.filter((i) => itemDone(i, day)).length;
 
   return `
   <header class="top">
-    <div><h1>Olá, ${esc(firstName(session.name))} 👋</h1><p>${DIAS[new Date().getDay()][0].toUpperCase() + DIAS[new Date().getDay()].slice(1)}, ${new Date().getDate()} de ${MESES[new Date().getMonth()]}</p></div>
-    <div class="streak" title="Dias seguidos estudando">🔥 ${sk}</div>
+    <div><h1>Olá, ${esc(firstName(session.name))} 👋</h1><p>${cap(DIAS[now.getDay()])}, ${now.getDate()} de ${MESES[now.getMonth()]}</p></div>
+    <div class="streak" title="Dias seguidos estudando">🔥 <b>${sk}</b></div>
   </header>
 
-  <section class="card hero">
-    <small>Onde você parou</small>
-    <h2>Etapa ${stage.n} · ${esc(stage.name)}</h2>
-    <p class="big">Módulo ${cur} <span>de ${C.LAST_MODULE}</span></p>
+  <section class="hero">
+    <div class="herotxt">
+      <small>Onde você parou</small>
+      <h2>Etapa ${stage.n} · ${esc(stage.name)}</h2>
+      <p class="big">Módulo ${cur} <span>de ${C.LAST_MODULE}</span></p>
+    </div>
+    ${ring(p.total ? (p.done / p.total) * 100 : 0, `${p.done}/${p.total}`, "aulas")}
     <p class="muted">${last ? `Último estudo: <b>${relDate(last.date)}</b>${last.text ? ` — ${esc(last.text)}` : ""}` : "Você ainda não registrou nada. Vamos começar! 🚀"}</p>
     ${pend}
   </section>
 
-  <section class="card">
-    <div class="cardhead"><h3>Módulo ${cur}</h3><span class="count">${doneCount}/${steps.length}</span></div>
-    ${bar((doneCount / steps.length) * 100)}
-    ${hasNote ? `<p class="note">💡 ${esc(hasNote)}</p>` : ""}
-    <div class="list">
-      ${steps.map((x, i) => checkRow(`data-act="step" data-id="${x.id}"`, !!mod.steps[x.id], stage.n <= 2 ? `${i + 1}. ${x.label}` : x.label, x.hint,
-        mod.steps[x.id] ? `<small class="when">feito ${relDate(mod.steps[x.id])}</small>` : "")).join("")}
-    </div>
-    ${allDone ? `<button class="primary" data-act="advance">${cur === C.LAST_MODULE ? "Concluir último módulo ✅" : `Concluir módulo ${cur} e ir para o ${cur + 1} →`}</button>` : ""}
-  </section>
+  ${lessonCard()}
 
   <section class="card">
-    <div class="cardhead">
-      <h3>Rotina ${isToday ? "de hoje" : `de ${relDate(viewDate)}`}</h3>
-      <span class="count">${dailyDone}/${items.length}</span>
-    </div>
+    <div class="cardhead"><h3>Rotina ${isToday ? "de hoje" : `de ${relDate(viewDate)}`}</h3><span class="count">${dailyDone}/${items.length}</span></div>
     <div class="datenav">
       <button class="chip" data-act="date" data-n="-1" aria-label="dia anterior">◀</button>
-      <span>${isToday ? "Hoje" : `${DIAS[parseDate(viewDate).getDay()]}, ${br(viewDate)}`}</span>
+      <span>${isToday ? "Hoje" : cap(`${DIAS[parseDate(viewDate).getDay()]}, ${br(viewDate)}`)}</span>
       <button class="chip" data-act="date" data-n="1" ${isToday ? "disabled" : ""} aria-label="próximo dia">▶</button>
     </div>
-    ${bar((dailyDone / items.length) * 100)}
+    ${bar(items.length ? (dailyDone / items.length) * 100 : 0, dailyDone === items.length ? "ok" : "")}
     <div class="list">
       ${items.map((it) => it.type === "check"
-        ? checkRow(`data-act="check" data-id="${it.id}"`, !!day.checks[it.id], it.label, it.hint)
+        ? row({ k: "daily", id: it.id, done: !!day.checks[it.id], title: it.label, hint: it.hint })
         : numRow(it, day)).join("")}
     </div>
     <label class="notelabel">Anotação do dia
       <textarea data-field="note" rows="2" placeholder="Ex.: texto difícil, série que assisti…">${esc(day.note)}</textarea>
     </label>
-  </section>`;
+  </section>
+  ${editing ? editSheet() : ""}`;
 }
-const MODULE_NOTE = (n) => C.MODULE_NOTES[n] || "";
+
+function editSheet() {
+  const n = editing, L = ensureMod(n).lessons;
+  const has = L.some((l) => l.t);
+  return `<div class="sheetbg" data-act="closeedit"></div>
+  <div class="sheet" role="dialog" aria-label="Editar aulas do módulo ${n}">
+    <div class="grab"></div>
+    <h3>Aulas do módulo ${n}</h3>
+    <p class="muted">Cole aqui os títulos das aulas como aparecem no portal, <b>uma por linha</b>. O app usa a lista para você marcar uma a uma. As aulas já marcadas continuam marcadas, na mesma ordem.</p>
+    <textarea id="ed-titles" rows="9" placeholder="Aula 01 - Comece aqui&#10;Aula 02 - …">${has ? esc(L.map((l) => l.t).join("\n")) : ""}</textarea>
+    <label class="notelabel">Ou só informe a quantidade de aulas
+      <input id="ed-count" type="number" inputmode="numeric" min="1" max="200" value="${L.length}">
+    </label>
+    <button class="primary" data-act="saveedit">Salvar</button>
+    <button class="secondary" data-act="closeedit">Cancelar</button>
+  </div>`;
+}
 
 function renderProgress() {
   const cur = stageOf(S.cur.module);
   const ankiTotal = metric("frasesTotal", cur);
   const marTotal = metric("marHTotal", cur);
   const marDays = Object.values(S.days).filter((d) => Number((d.vals || {}).mar || 0) > 0).length;
+  let aulasFeitas = 0, aulasTotal = 0;
+  for (let n = 1; n <= C.LAST_MODULE; n++) { const p = modProgress(n); aulasFeitas += p.done; aulasTotal += p.total; }
 
   const stageCards = C.STAGES.map((st) => {
     const done = metric("modulos", st);
     const total = st.to - st.from + 1;
+    let al = 0, at = 0;
+    for (let n = st.from; n <= st.to; n++) { const p = modProgress(n); al += p.done; at += p.total; }
     const state = done === total ? "ok" : st.n === cur.n ? "now" : S.cur.module > st.to ? "ok" : "";
     const goals = st.n === cur.n || done > 0 ? (C.GOALS[st.n] || []) : [];
-    return `<div class="stage ${state}">
+    return `<div class="card stage ${state}">
       <div class="cardhead"><h3>${state === "ok" ? "✅ " : ""}Etapa ${st.n} · ${esc(st.name)}</h3><span class="count">${done}/${total} mód.</span></div>
-      <p class="muted">Módulos ${st.from}–${st.to} · ${st.months}</p>
-      ${bar((done / total) * 100, state === "ok" ? "ok" : "")}
+      <p class="muted">Módulos ${st.from}–${st.to} · ${st.months} · ${al}/${at} aulas</p>
+      ${bar(at ? (al / at) * 100 : 0, state === "ok" ? "ok" : "")}
       ${st.n === cur.n ? `<p class="muted">${esc(st.resumo)}</p>` : ""}
       ${goals.filter((g) => g.m !== "modulos").map((g) => {
         const v = metric(g.m, st);
         const ok = v >= g.t * 0.98;
-        return `<div class="goal ${ok ? "ok" : ""}"><span>${ok ? "✅" : "▫️"} ${esc(g.label)}</span><b>${fmtNum(v)}${g.unit ? g.unit : ""} / ${g.t}${g.unit ? g.unit : ""}</b></div>${bar((v / g.t) * 100, ok ? "ok" : "")}`;
+        return `<div class="goal ${ok ? "ok" : ""}"><span>${ok ? "✅" : "▫️"} ${esc(g.label)}</span><b>${fmtNum(v)}${g.unit || ""} / ${g.t}${g.unit || ""}</b></div>${bar((v / g.t) * 100, ok ? "ok" : "")}`;
       }).join("")}
     </div>`;
   }).join("");
 
   return `
   <header class="top"><div><h1>Progresso</h1><p>${esc(session.name)}</p></div></header>
-  <section class="card">
-    <h3>Visão geral</h3>
+  <section class="card overview">
+    ${ring(aulasTotal ? (aulasFeitas / aulasTotal) * 100 : 0, `${aulasFeitas}`, `de ${aulasTotal} aulas`)}
     <div class="goal"><span>🃏 Frases no Anki (registradas)</span><b>${fmtNum(ankiTotal)} / ${C.ANKI_TARGET}</b></div>${bar((ankiTotal / C.ANKI_TARGET) * 100)}
     <div class="goal"><span>🌊 Horas de Mar (referência)</span><b>${fmtNum(marTotal)}h / 2000h</b></div>${bar((marTotal / 2000) * 100)}
     <div class="goal"><span>📅 Dias com Mar</span><b>${marDays}</b></div>
@@ -415,7 +562,7 @@ function renderHistory() {
   <section class="card">
     <div class="cardhead">
       <button class="chip" data-act="cal" data-n="-1" aria-label="mês anterior">◀</button>
-      <h3>${MESES[m - 1]} ${y}</h3>
+      <h3>${cap(MESES[m - 1])} ${y}</h3>
       <button class="chip" data-act="cal" data-n="1" aria-label="próximo mês">▶</button>
     </div>
     <div class="calgrid">${["D","S","T","Q","Q","S","S"].map((x) => `<b>${x}</b>`).join("")}${cells}</div>
@@ -426,7 +573,7 @@ function renderHistory() {
     ${recent.length ? recent.map((ds) => {
       const day = S.days[ds]; const p = dayProgress(ds); const v = day.vals || {};
       return `<button class="hist" data-act="openday" data-id="${ds}">
-        <b>${relDate(ds)}</b>
+        <b>${cap(relDate(ds))}</b>
         <span>${p.done}/${p.total} itens${Number(v.mar) ? ` · Mar ${v.mar} min` : ""}${Number(v.frases) ? ` · ${v.frases} frases` : ""}</span>
         ${day.note ? `<small>${esc(day.note)}</small>` : ""}
       </button>`;
@@ -452,22 +599,24 @@ function renderSettings() {
   </section>
   <section class="card">
     <h3>Como funciona</h3>
-    <p class="muted">Etapas 1–2: texto com áudio (áudio → vídeo → linha a linha → texto+áudio → só áudio) + Anki + Playlist. Etapa 3 em diante: Mar + mineração + Anki.</p>
+    <p class="muted">Cada módulo tem várias aulas; marque uma a uma. O curso tem 314 aulas no total, mas a divisão por módulo não é pública: o app começa com uma estimativa e você acerta colando os títulos reais (Hoje → Editar aulas). Nas aulas de estudo de texto, toque no ícone 📖 para abrir os 7 passos.</p>
   </section>
   <button class="secondary danger" data-act="logout">${session.mode === "cloud" ? "Sair da conta" : "Trocar de perfil"}</button>`;
 }
 
 function shell(inner) {
-  const tabs = [["today", "✅", "Hoje"], ["progress", "📊", "Progresso"], ["history", "🗓️", "Histórico"], ["settings", "⚙️", "Ajustes"]];
+  const tabs = [["today", "Hoje"], ["progress", "Progresso"], ["history", "Histórico"], ["settings", "Ajustes"]];
   return `<main>${inner}</main>
-  <nav>${tabs.map(([id, ic, lb]) => `<button class="${view === id ? "on" : ""}" data-act="tab" data-id="${id}"><span>${ic}</span>${lb}</button>`).join("")}</nav>`;
+  <nav>${tabs.map(([id, lb]) => `<button class="${view === id ? "on" : ""}" data-act="tab" data-id="${id}">${ICON[id]}<span>${lb}</span></button>`).join("")}</nav>`;
 }
 
 function render() {
   if (!session || !S) return;
   const fn = { today: renderToday, progress: renderProgress, history: renderHistory, settings: renderSettings }[view];
   const keep = window.scrollY;
+  const kept = [...document.querySelectorAll(".sheet textarea, .sheet input")].map((e) => e.value);
   $app.innerHTML = shell(fn());
+  [...document.querySelectorAll(".sheet textarea, .sheet input")].forEach((e, i) => { if (kept[i] != null) e.value = kept[i]; });
   window.scrollTo(0, keep);
 }
 
@@ -476,7 +625,7 @@ function startSession(sess, state) {
   session = sess;
   S = state || newState();
   S.days ||= {}; S.mods ||= {}; S.cur ||= { module: 1 };
-  view = "today"; viewDate = todayStr();
+  view = "today"; viewDate = todayStr(); editing = null;
   if (session.mode === "local") localStore.save(session.id, S);
   render();
 }
@@ -529,11 +678,117 @@ async function afterAuth(user) {
   let first = true;
   cloud.watch(user.uid, (data) => {
     if (!data) { if (first) { first = false; renderLogin("", true); } return; }
-    const editing = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    const editingField = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
     if (first) { first = false; startSession({ mode: "cloud", id: user.uid, name: data.name }, data.state); }
-    else if (!editing) { S = data.state; S.days ||= {}; S.mods ||= {}; render(); }
+    else if (!editingField && !drag && !editing) { S = data.state; S.days ||= {}; S.mods ||= {}; render(); }
   });
 }
+
+/* ───────────────────────── gestos: tocar, arrastar, pintar, deslizar ───────────────────────── */
+let drag = null;   // gesto em andamento numa linha
+let slide = null;  // gesto no controle "deslize para concluir"
+
+function paintRow(row, val) {
+  row.classList.toggle("done", val);
+  row.setAttribute("aria-checked", val);
+}
+
+document.addEventListener("pointerdown", (e) => {
+  if (!S) return;
+  const th = e.target.closest(".thumb");
+  if (th) {
+    const track = th.parentElement, max = track.clientWidth - th.offsetWidth - 8;
+    slide = { th, track, x: e.clientX, max, id: e.pointerId };
+    track.classList.add("active");
+    e.preventDefault();
+    return;
+  }
+  const row = e.target.closest(".swipe");
+  if (!row) return;
+  const onBox = !!e.target.closest(".hit");
+  if (e.target.closest("button, a, input, textarea, select") && !onBox) return;
+  drag = { row, x: e.clientX, y: e.clientY, onBox, mode: null, start: row.dataset.s === "1", painted: new Map(), w: row.offsetWidth };
+});
+
+document.addEventListener("pointermove", (e) => {
+  if (slide) {
+    const dx = Math.max(0, Math.min(slide.max, e.clientX - slide.x));
+    slide.dx = dx;
+    slide.th.style.transform = `translateX(${dx}px)`;
+    slide.track.style.setProperty("--p", dx / slide.max);
+    return;
+  }
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (drag.onBox) {
+    // pintar: arrastar sobre as bolinhas marca (ou desmarca) várias linhas
+    if (!drag.mode && Math.hypot(dx, dy) > 6) {
+      drag.mode = "paint";
+      drag.val = !drag.start;
+      drag.painted.set(drag.row, drag.val); paintRow(drag.row, drag.val); buzz(6);
+    }
+    if (drag.mode === "paint") {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const r = el && el.closest(".swipe");
+      if (r && r.dataset.k === drag.row.dataset.k && !drag.painted.has(r)) { drag.painted.set(r, drag.val); paintRow(r, drag.val); buzz(6); }
+    }
+    return;
+  }
+  if (!drag.mode) {
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3) { drag.mode = "swipe"; drag.row.classList.add("dragging"); }
+    else if (Math.abs(dy) > 10) { drag = null; return; }   // é rolagem da página
+  }
+  if (drag.mode === "swipe") {
+    const lim = drag.w * 0.9;
+    const x = Math.max(-lim, Math.min(lim, dx));
+    drag.row.style.setProperty("--dx", x + "px");
+    drag.row.style.setProperty("--p", Math.min(1, Math.abs(x) / (drag.w * 0.35)));
+    drag.row.classList.toggle("towards-on", x > 0);
+    drag.row.classList.toggle("towards-off", x < 0);
+    drag.dx = x;
+  }
+});
+
+function endPointer(e, cancelled) {
+  if (slide) {
+    const s = slide; slide = null;
+    s.track.classList.remove("active");
+    const full = !cancelled && s.dx >= s.max * 0.92;
+    if (full) { s.th.style.transform = `translateX(${s.max}px)`; buzz(25); advance(); }
+    else { s.th.style.transform = ""; s.track.style.setProperty("--p", 0); }
+    return;
+  }
+  if (!drag) return;
+  const d = drag; drag = null;
+  const row = d.row;
+  row.classList.remove("dragging", "towards-on", "towards-off");
+  row.style.removeProperty("--dx"); row.style.removeProperty("--p");
+  if (cancelled) { d.painted.forEach((_, r) => paintRow(r, r.dataset.s === "1")); return; }
+  if (d.mode === "paint") {
+    update((s) => d.painted.forEach((val, r) => applyRow(s, r, val)));
+    return;
+  }
+  if (d.mode === "swipe") {
+    const need = d.w * 0.35;
+    if (d.dx > need && !d.start) { buzz(15); update((s) => applyRow(s, row, true)); }
+    else if (d.dx < -need && d.start) { buzz(15); update((s) => applyRow(s, row, false)); }
+    return;
+  }
+  // toque simples
+  buzz(10);
+  update((s) => applyRow(s, row, !d.start));
+}
+document.addEventListener("pointerup", (e) => endPointer(e, false));
+document.addEventListener("pointercancel", (e) => endPointer(e, true));
+
+// teclado (acessibilidade)
+document.addEventListener("keydown", (e) => {
+  const row = e.target.closest && e.target.closest(".swipe");
+  if (row && S && (e.key === " " || e.key === "Enter") && e.target === row) {
+    e.preventDefault();
+    update((s) => applyRow(s, row, row.dataset.s !== "1"));
+  }
+});
 
 /* ───────────────────────── eventos ───────────────────────── */
 document.addEventListener("click", (e) => {
@@ -555,7 +810,7 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   const mode = (e.submitter && e.submitter.dataset.mode) || "in";
-  const btns = f.querySelectorAll("button"); btns.forEach((b) => (b.disabled = true));
+  f.querySelectorAll("button").forEach((b) => (b.disabled = true));
   try {
     const fn = mode === "up" ? cloud.signUp : cloud.signIn;
     await fn(f.email.value.trim(), f.password.value);
