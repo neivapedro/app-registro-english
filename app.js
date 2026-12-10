@@ -2164,8 +2164,8 @@ function shadowPlayerView(v) {
     <a class="textbtn ytlink" href="${ytWatch(v)}" target="_blank" rel="noopener">${ic("right")}Abrir no app do YouTube</a>
   </div>
   <section class="card">
-    <div class="cardhead"><span class="cardemo">🪜</span><div><h3>Treino de hoje</h3><p class="sub">Input → Shadowing → Output</p></div><span class="count ${SH_STEPS.every(([k]) => st[k]) ? "ok" : ""}">${SH_STEPS.filter(([k]) => st[k]).length}/3</span></div>
-    <div class="group">${SH_STEPS.map(([k, e, t, h]) => row({ k: "shstep", id: k, done: !!st[k], title: t, lead: emo(e), hint: esc(h) })).join("")}</div>
+    <div class="cardhead"><span class="cardemo">🎯</span><div><h3>Treino de hoje</h3></div></div>
+    <div class="group">${SH_STEPS.filter(([k]) => k === "sh").map(([k, e, t, h]) => row({ k: "shstep", id: k, done: !!st[k], title: t, lead: emo(e), hint: esc(h) })).join("")}</div>
   </section>
   <section class="card">
     <div class="cardhead"><span class="cardemo">📈</span><div><h3>Seu progresso neste vídeo</h3><p class="sub">${nDays ? `Treinado em ${nDays} ${nDays === 1 ? "dia" : "dias"} · ${fmtDur(Number(p.secs || 0))}` : "Primeiro treino com este vídeo"}</p></div></div>
