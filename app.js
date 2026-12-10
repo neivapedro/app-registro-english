@@ -58,11 +58,38 @@ function subSteps(n) {
 
 const textStage = (n) => stageOf(n).n <= 2;   // etapas 1 e 2: cada aula tem os passos do estudo de texto
 
+// Aulas por módulo: valor confirmado, senão estimativa (sobra da etapa dividida pelos módulos sem número).
 function defaultCount(n) {
+  if (C.KNOWN_LESSONS[n]) return C.KNOWN_LESSONS[n];
   const st = stageOf(n);
-  const total = C.LESSONS_PER_STAGE[st.n];
-  const mods = st.to - st.from + 1;
-  return Math.floor(total / mods) + (n - st.from < total % mods ? 1 : 0);
+  let left = C.LESSONS_PER_STAGE[st.n];
+  const unknown = [];
+  for (let k = st.from; k <= st.to; k++) { if (C.KNOWN_LESSONS[k]) left -= C.KNOWN_LESSONS[k]; else unknown.push(k); }
+  const idx = unknown.indexOf(n);
+  return Math.max(1, Math.floor(left / unknown.length) + (idx < left % unknown.length ? 1 : 0));
+}
+const isConfirmed = (n) => !!C.KNOWN_LESSONS[n] || !!(S.mods[n] && S.mods[n].confirmed);
+
+// Ajusta o tamanho da lista de aulas. Não remove aulas já marcadas.
+function resizeLessons(m, size) {
+  const L = m.lessons;
+  let lastDone = -1;
+  L.forEach((l, i) => { if (l.done || Object.keys(l.sub || {}).length || l.t) lastDone = i; });
+  size = Math.max(size, lastDone + 1, 1);
+  while (L.length < size) L.push({ t: "", done: null, kind: "aula", sub: {} });
+  L.length = size;
+  if (m.done && !L.every((l) => !!l.done)) m.done = null;
+  return size;
+}
+
+// Corrige módulos ainda não confirmados que foram criados com a estimativa antiga.
+function normalizeState() {
+  for (const [k, m] of Object.entries(S.mods)) {
+    const n = Number(k);
+    if (!Array.isArray(m.lessons) || m.confirmed) continue;
+    const want = defaultCount(n);
+    if (m.lessons.length !== want) resizeLessons(m, want);
+  }
 }
 
 function dailyItems(mod) {
@@ -316,6 +343,7 @@ function saveEdit() {
       const o = old[i] || { done: null, kind: "aula", sub: {} };
       return { ...o, t: titles[i] || (titles.length ? "" : o.t || "") };
     });
+    m.confirmed = true;
     if (m.done && !m.lessons.every(lessonDone)) m.done = null;
   });
   editing = null; render();
@@ -421,6 +449,7 @@ function lessonCard() {
       <span class="count">${p.done}/${p.total}</span>
     </div>
     ${bar(p.total ? (p.done / p.total) * 100 : 0, p.done === p.total ? "ok" : "")}
+    ${isConfirmed(cur) ? "" : `<p class="note">⚠️ ${p.total} aulas é uma estimativa. Confira no portal e acerte em ✏️ Editar aulas ou em Ajustes → Aulas por módulo.</p>`}
     ${note ? `<p class="note">💡 ${esc(note)}</p>` : ""}
     <p class="tip">${text ? "Cada aula só fica verde quando todos os passos dela estiverem feitos. Toque na aula para abrir os passos; arraste a linha para a direita para marcar a aula inteira." : "Toque, arraste a linha para a direita ou deslize o dedo sobre as bolinhas para marcar várias."}</p>
     <div class="list">${rows}</div>
@@ -598,6 +627,13 @@ function renderSettings() {
     <select data-field="module">${opts.join("")}</select>
   </section>
   <section class="card">
+    <h3>Aulas por módulo</h3>
+    <p class="muted">Confira no portal quantas aulas cada módulo tem e ajuste aqui. Os marcados com “estimado” ainda não foram confirmados. Aulas que você já marcou nunca são apagadas.</p>
+    ${C.STAGES.map((st) => `<details ${st.n === stageOf(S.cur.module).n ? "open" : ""}><summary>Etapa ${st.n} · ${esc(st.name)}</summary><div class="countgrid">${
+      Array.from({ length: st.to - st.from + 1 }, (_, k) => { const n = st.from + k; return `<label class="${isConfirmed(n) ? "" : "est"}"><span>Módulo ${n}${isConfirmed(n) ? "" : " <i>estimado</i>"}</span><input type="number" inputmode="numeric" min="1" max="200" value="${lessonsOf(n).length}" data-field="count:${n}"></label>`; }).join("")
+    }</div></details>`).join("")}
+  </section>
+  <section class="card">
     <h3>Backup</h3>
     <p class="muted">Baixa um arquivo com todos os seus registros.</p>
     <button class="secondary" data-act="export">Exportar meus dados</button>
@@ -605,7 +641,7 @@ function renderSettings() {
   </section>
   <section class="card">
     <h3>Como funciona</h3>
-    <p class="muted">Cada módulo tem várias aulas; marque uma a uma. O curso tem 314 aulas no total, mas a divisão por módulo não é pública: o app começa com uma estimativa e você acerta colando os títulos reais (Hoje → Editar aulas). Nas aulas de estudo de texto, toque no ícone 📖 para abrir os 7 passos.</p>
+    <p class="muted">Cada módulo tem várias aulas. Nas etapas 1 e 2, cada aula tem 7 passos (áudio, vídeo, linha a linha, texto + áudio, só áudio, Playlist e Anki) e só fica verde com todos feitos. O curso tem 314 aulas; ajuste a quantidade de cada módulo em “Aulas por módulo”, acima.</p>
   </section>
   <button class="secondary danger" data-act="logout">${session.mode === "cloud" ? "Sair da conta" : "Trocar de perfil"}</button>`;
 }
@@ -631,6 +667,7 @@ function startSession(sess, state) {
   session = sess;
   S = state || newState();
   S.days ||= {}; S.mods ||= {}; S.cur ||= { module: 1 };
+  normalizeState();
   view = "today"; viewDate = todayStr(); editing = null;
   if (session.mode === "local") localStore.save(session.id, S);
   render();
@@ -686,7 +723,7 @@ async function afterAuth(user) {
     if (!data) { if (first) { first = false; renderLogin("", true); } return; }
     const editingField = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
     if (first) { first = false; startSession({ mode: "cloud", id: user.uid, name: data.name }, data.state); }
-    else if (!editingField && !drag && !editing) { S = data.state; S.days ||= {}; S.mods ||= {}; render(); }
+    else if (!editingField && !drag && !editing) { S = data.state; S.days ||= {}; S.mods ||= {}; normalizeState(); render(); }
   });
 }
 
@@ -829,6 +866,13 @@ document.addEventListener("change", (e) => {
   if (!el || !S) return;
   const f = el.dataset.field;
   if (f === "note") update((s) => { ensureDay(viewDate).note = el.value; });
+  else if (f.startsWith("count:")) {
+    const n = Number(f.slice(6));
+    const want = Math.max(1, Math.min(200, Math.floor(Number(el.value) || 1)));
+    let got = want;
+    update((s) => { const m = ensureMod(n); got = resizeLessons(m, want); m.confirmed = true; });
+    toast(got === want ? `Módulo ${n}: ${got} aulas ✅` : `Módulo ${n}: ficou com ${got} (há aulas marcadas além de ${want})`);
+  }
   else if (f === "module") update((s) => { s.cur.module = Number(el.value); toast(`Agora no módulo ${el.value}`); });
   else if (f === "import") {
     const file = el.files[0]; if (!file) return;

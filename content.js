@@ -96,5 +96,9 @@
   // você ajusta cada módulo colando os títulos reais das aulas (Editar aulas).
   const LESSONS_PER_STAGE = { 1: 95, 2: 65, 3: 69, 4: 41, 5: 14, 6: 30 };
 
-  window.CIMV = { PROFILES, LESSONS_PER_STAGE, STAGES, TEXT_STEPS, ANKI_STEP, AULAS_STEP, MODULE_NOTES, GOALS, ANKI_TARGET: 10000, ANKI_MONO_TARGET: 7000, LAST_MODULE: 40 };
+  // Quantidade de aulas já confirmada por módulo (portal do CIMV 5.0).
+  // Os módulos que não estão aqui usam estimativa até você confirmar em Ajustes.
+  const KNOWN_LESSONS = { 1: 9, 2: 8 };
+
+  window.CIMV = { PROFILES, LESSONS_PER_STAGE, KNOWN_LESSONS, STAGES, TEXT_STEPS, ANKI_STEP, AULAS_STEP, MODULE_NOTES, GOALS, ANKI_TARGET: 10000, ANKI_MONO_TARGET: 7000, LAST_MODULE: 40 };
 })();

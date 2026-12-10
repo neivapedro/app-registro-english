@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir offline.
 // Aumente a versão ao publicar mudanças.
-const VERSION = "v4";
+const VERSION = "v5";
 const CACHE = "vergara-" + VERSION;
 const SHELL = ["./", "index.html", "style.css", "app.js", "content.js", "firebase-config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/icon-maskable-512.png", "icons/logo.png"];
 

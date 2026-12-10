@@ -172,3 +172,12 @@ nav button.on { color: var(--accent-ink); background: linear-gradient(135deg, va
 
 .frac { font-size: .78rem; font-weight: 700; color: var(--muted); padding: 0 4px; align-self: center; }
 .swipe.tl .txt b { font-size: 1.02rem; }
+
+details { border-top: 1px solid var(--line); padding: 10px 0 4px; }
+details summary { font-weight: 700; cursor: pointer; }
+.countgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.countgrid label { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: color-mix(in srgb, var(--solid) 70%, transparent); border: 1px solid var(--line); border-radius: 14px; padding: 6px 6px 6px 12px; font-size: .88rem; }
+.countgrid label.est { border-style: dashed; }
+.countgrid span { display: flex; flex-direction: column; line-height: 1.15; }
+.countgrid i { font-style: normal; font-size: .7rem; color: var(--warn); }
+.countgrid input { width: 64px !important; padding: 8px !important; text-align: center; font-weight: 700; }
