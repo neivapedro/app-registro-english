@@ -13,8 +13,9 @@ progresso, marcado com simples checks.
   O curso tem 314 aulas (95/65/69/41/14/30 por etapa); a divisão por módulo não é pública, então
   o app começa com uma estimativa e você cola os títulos reais em *Editar aulas*.
 - **Playlist**: os áudios das aulas tocados direto de uma pasta do Google Drive (compartilhada por link
-  e lida com uma chave de API do Google, sem cartão). Cada pessoa monta a sua playlist do dia; ao
-  terminar de ouvir, "Ouvir a Playlist" é marcado na rotina. Configuração em Ajustes → Playlist.
+  e lida com uma chave de API do Google, sem cartão). A "Playlist do dia" toca tudo o que foi subido,
+  do 1º áudio da 1ª aula até o último, com filtro (tudo, últimas aulas, um módulo, de… até…) e
+  "continuar de onde parei"; ao terminar, "Ouvir a Playlist" é marcado na rotina. Configuração em Ajustes → Playlist.
 - **Shadowing**: vídeos do YouTube tocados dentro do app (player do próprio YouTube), com contagem de
   tempo, etapas Input → Shadowing → Output e medalhas próprias. Os links são adicionados em
   Ajustes → Vídeos de shadowing e valem para os dois perfis (documento `shared/app` no Firestore).

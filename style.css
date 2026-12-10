@@ -916,3 +916,17 @@ body:has(#mini) #toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-inset
 .gplay svg.fill { width: 18px; height: 18px; }
 details.fgroup > summary small { margin-right: 4px; }
 .howplay { margin: -4px 4px 12px; font-size: .8125rem; color: var(--ink2); line-height: 1.45; }
+/* playlist do dia */
+.plrange { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 2px 0 12px; font-size: .875rem; font-weight: 650; color: var(--ph); }
+.plrange i { font-style: normal; color: var(--ink3); }
+.pllab { margin: 0 0 6px; font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink3); }
+.plmodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin-bottom: 10px; }
+.pmode { min-height: 40px; border-radius: 12px; border: 1px solid var(--sep); background: var(--card2); color: var(--ink2); font: inherit; font-size: .875rem; font-weight: 650; cursor: pointer; padding: 0 8px; }
+.pmode.on { background: var(--ph-soft); color: var(--ph); border-color: color-mix(in srgb, var(--ph-base) 45%, transparent); }
+.plopt { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: .875rem; font-weight: 600; color: var(--ink2); }
+.plopt > span { flex: none; min-width: 34px; }
+.plopt select { flex: 1; min-width: 0; padding: 10px 12px; font-size: .9375rem; }
+.myplay .primary { margin-top: 4px; }
+.myplay .secondary { margin-top: 8px; }
+.plres { margin: 8px 2px 0; font-size: .8125rem; color: var(--ink2); text-align: center; }
+.myplay .band { margin: 6px 0 0; }

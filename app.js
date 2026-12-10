@@ -89,7 +89,7 @@ function normalizeState() {
 function dailyItems(mod) {
   const st = stageOf(mod).n;
   const ANKI = { id: "anki", type: "check", label: "Revisar os cards no Anki", hint: "Mantenha as revisões em dia." };
-  const PLAYLIST = { id: "playlist", type: "check", label: "Ouvir a Playlist", hint: "Playlist completa 1x/dia (~30 min). Passou de 30 min? Tire os textos mais antigos." };
+  const PLAYLIST = { id: "playlist", type: "check", label: "Ouvir a Playlist", hint: "Antes de estudar: todos os áudios já estudados, do 1º ao último, em sequência (aba Playlist)." };
   const MAR = { id: "mar", type: "minutes", label: "Mar de hoje", hint: "Áudio e legenda em inglês (nunca em português). Meta: 60 min (30 ativo + 30 passivo).", target: 60, unit: "min" };
   const mine = (mono) => ({ id: "frases", type: "count", label: mono ? "Frases monolíngues mineradas" : "Frases mineradas", hint: "Meta: 10 frases i+1 por dia.", target: 10, unit: "frases" });
   switch (st) {
@@ -397,9 +397,9 @@ function act(name, el) {
     case "pfolder": { const f = playables().find((x) => x.id === id); if (f) playList(queueOf([f]), 0, "folder"); break; }   // aula inteira, sem parar
     case "ptrack": { const f = playables().find((x) => x.id === id); if (f && f.files[i]) playList(queueOf([{ ...f, files: [f.files[i]] }]), 0, "one"); break; }   // só esta frase
     case "pgroup": { const fs = playables().filter((f) => f.path.length > 1 && f.path[0] === id); if (fs.length) playList(queueOf(fs), 0, "module"); break; }   // módulo inteiro, aula após aula
-    case "pmine": { const mine = myPlaylist(); if (mine.length) playList(queueOf(mine), 0, "mine"); break; }
-    case "ptoggleadd": update((s) => { const L = (s.playlist ||= []); const k = L.indexOf(id); if (k >= 0) L.splice(k, 1); else L.push(id); }); buzz(8); break;
-    case "pdropold": { const mine = myPlaylist(); if (mine.length) { const old = mine[0].id; update((s) => { s.playlist = (s.playlist || []).filter((x) => x !== old); }); toast("Aula mais antiga tirada da playlist"); } break; }
+    case "pmine": { const L = queueOf(dayList()); if (L.length) playList(L, 0, "mine"); break; }
+    case "presume": { const L = queueOf(dayList()); if (L.length) playList(L, Math.max(0, resumeAt(L)), "mine"); break; }
+    case "plqmode": setPlq({ mode: id }); buzz(8); break;
     case "ptoggle": if (audioEl.paused) { const p = audioEl.play(); if (p && p.catch) p.catch(() => {}); } else audioEl.pause(); break;
     case "pprev": prevTrack(); break;
     case "pnext": nextTrack(false); break;
@@ -1876,6 +1876,14 @@ document.addEventListener("change", (e) => {
   const f = el.dataset.field;
   if (f === "note") update((s) => { ensureDay(viewDate).note = el.value; });
   else if (f.startsWith("count:")) setCount(Number(f.slice(6)), Number(el.value));
+  else if (f === "plqN") setPlq({ n: Number(el.value) });
+  else if (f === "plqMod") setPlq({ mod: el.value });
+  else if (f === "plqFrom" || f === "plqTo") {
+    const all = playables(), q = plq(), cur = dayList();
+    const from = f === "plqFrom" ? el.value : (q.from || (cur[0] || {}).id || ""), to = f === "plqTo" ? el.value : (q.to || (cur[cur.length - 1] || {}).id || "");
+    const a = all.findIndex((x) => x.id === from), b = all.findIndex((x) => x.id === to);
+    setPlq(a > b && b >= 0 ? { from: to, to: from } : { from, to });   // se inverter, o app acerta a ordem
+  }
   else if (f === "module") update((s) => { s.cur.module = Number(el.value); syncToday(s); toast(`Agora no módulo ${el.value}`); });
   else if (f === "marA" || f === "marP") update((s) => { const d = ensureDay(viewDate), m = marOf(d.vals), v = Number(el.value); f === "marA" ? setMar(d, v, m.p) : setMar(d, m.a, v); });
   else if (f === "ankiTotal" || f === "ankiMono") update((s) => {
@@ -2377,11 +2385,31 @@ function playables() {
 const trackSecs = (f) => durs[f.id] || (f.ms ? f.ms / 1000 : 0) || (f.size ? f.size / 16000 : 30);
 const fmtTime = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
 
-function myPlaylist() {
-  const all = playables(), by = new Map(all.map((f) => [f.id, f]));
-  const ids = (S.playlist || []).filter((id) => by.has(id));
-  return ids.map((id) => by.get(id));
+// playlist do dia: tudo o que foi subido, sempre do 1º áudio da 1ª aula até o último da última aula
+// (ou um recorte escolhido no filtro). Cada pessoa tem o seu filtro (S.plq) e o ponto onde parou (S.plpos).
+const PLQ_LAST = [3, 5, 10, 15, 20, 30, 50, 100];
+const plq = () => ({ mode: "all", n: 10, mod: "", from: "", to: "", ...(S.plq || {}) });
+const folderLabel = (f) => (f.path.length ? f.path.join(" · ") : f.name);
+const plMods = (all) => [...new Set(all.filter((f) => f.path.length > 1).map((f) => f.path[0]))];
+function dayList() {
+  const all = playables(), q = plq();
+  if (!all.length) return [];
+  if (q.mode === "last") return all.slice(-Math.max(1, Number(q.n) || 10));
+  if (q.mode === "module") { const mods = plMods(all), m = mods.includes(q.mod) ? q.mod : mods[0]; const fs = all.filter((f) => f.path.length > 1 && f.path[0] === m); return fs.length ? fs : all; }
+  if (q.mode === "range") {
+    let a = all.findIndex((f) => f.id === q.from), b = all.findIndex((f) => f.id === q.to);
+    if (a < 0) a = 0; if (b < 0) b = all.length - 1; if (a > b) [a, b] = [b, a];
+    return all.slice(a, b + 1);
+  }
+  return all;
 }
+const plSig = () => JSON.stringify(plq());
+function resumeAt(list) {   // frase onde parou, se ela ainda faz parte da playlist de hoje
+  const p = S.plpos; if (!p || p.sig !== plSig()) return -1;
+  const k = list.findIndex((t) => t.id === p.id);
+  return k > 0 ? k : -1;
+}
+function setPlq(patch) { update((s) => { s.plq = { ...plq(), ...patch }; }); }
 function playList(list, i = 0, kind = "") {
   if (!list.length) return;
   Q = { list, i: Math.max(0, Math.min(i, list.length - 1)), kind, errs: 0 };
@@ -2391,6 +2419,7 @@ function loadTrack(play) {
   const t = Q.list[Q.i]; if (!t) return;
   audioEl.src = audioUrl(t.id);
   if (play) { const p = audioEl.play(); if (p && p.catch) p.catch(() => {}); }
+  if (Q.kind === "mine" && S) { S.plpos = { id: t.id, sig: plSig(), at: todayStr() }; persist(); }   // guarda onde parou
   if (ytPlayer && ytPlayer.pauseVideo) { try { ytPlayer.pauseVideo(); } catch {} }
   if ("mediaSession" in navigator) {
     try {
@@ -2404,7 +2433,7 @@ function nextTrack(auto) {
   if (auto) {
     const kind = Q.kind;
     Q = { list: [], i: -1, kind: "", errs: 0 }; audioEl.removeAttribute("src"); audioEl.load(); render();
-    if (kind === "mine") finishPlaylist();
+    if (kind === "mine") { S.plpos = null; persist(); finishPlaylist(); }
     else if (kind === "module") toast("🎵 Fim do módulo");
     else if (kind === "folder") toast("🎵 Fim da aula");
   }
@@ -2491,10 +2520,15 @@ function renderPlaylist() {
     <button class="primary" data-act="drivesetup">Configurar a Playlist</button></section>`;
   if (driveTried !== SH.drive.folder && !driveScan && (!driveTree || driveTree.folder !== SH.drive.folder || Date.now() - driveTree.at > 6 * 3600e3)) setTimeout(scanDrive, 0);
   const all = playables();
-  const mine = myPlaylist();
-  const mineSecs = mine.reduce((a, f) => a + f.files.reduce((b, t) => b + trackSecs(t), 0), 0);
-  const mineN = mine.reduce((a, f) => a + f.files.length, 0);
-  const inMine = new Set((S.playlist || []));
+  const q = plq(), list = dayList(), L = queueOf(list), mods = plMods(all);
+  const daySecs = list.reduce((a, f) => a + f.files.reduce((b, t) => b + trackSecs(t), 0), 0);
+  const rk = resumeAt(L);
+  const modes = [["all", "Tudo"], ["last", "Últimas aulas"], ...(mods.length ? [["module", "Um módulo"]] : []), ["range", "De… até…"]];
+  const opt = (v, label, sel) => `<option value="${esc(v)}" ${sel ? "selected" : ""}>${esc(label)}</option>`;
+  const nOpts = [...new Set([...PLQ_LAST.filter((x) => x < all.length), Number(q.n) || 10])].sort((a, b) => a - b);
+  const modSel = mods.includes(q.mod) ? q.mod : mods[0];
+  const fromId = list.length ? list[0].id : "", toId = list.length ? list[list.length - 1].id : "";
+  const playingMine = Q.i >= 0 && Q.kind === "mine";
   const playing = Q.i >= 0 ? Q.list[Q.i].id : "";
   const groups = [];
   for (const f of all) {
@@ -2506,10 +2540,9 @@ function renderPlaylist() {
   const folderRow = (f) => {
     const open = openFolders.has(f.id), secs = f.files.reduce((a, t) => a + trackSecs(t), 0);
     const label = f.path.length > 1 ? f.path.slice(1).join(" · ") : f.name;
-    return `<div class="frow ${inMine.has(f.id) ? "in" : ""}">
+    return `<div class="frow">
       <button class="fplay" data-act="pfolder" data-id="${esc(f.id)}" aria-label="Tocar ${esc(label)}"><svg viewBox="0 0 24 24" class="fill"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>
       <button class="fname" data-act="fopen" data-id="${esc(f.id)}" aria-expanded="${open}"><b>${esc(label)}</b><small>${f.files.length} ${f.files.length === 1 ? "áudio" : "áudios"} · ≈ ${fmtTime(secs)}</small></button>
-      <button class="fadd ${inMine.has(f.id) ? "on" : ""}" data-act="ptoggleadd" data-id="${esc(f.id)}" aria-pressed="${inMine.has(f.id)}">${inMine.has(f.id) ? "✓ Na playlist" : "＋ Playlist"}</button>
     </div>
     ${open ? `<ol class="tracks">${f.files.map((t, k) => `<li class="${t.id === playing ? "now" : ""}"><button class="tplay" data-act="ptrack" data-id="${esc(f.id)}" data-i="${k}"><span class="tn">${k + 1}</span><span class="tt">${esc(trackName(t.name))}</span><span class="td">${fmtTime(trackSecs(t))}</span></button><a class="iconbtn tdl" href="${audioUrl(t.id)}" target="_blank" rel="noopener" download="${esc(t.name)}" aria-label="Baixar ${esc(t.name)}">${ic("download")}</a></li>`).join("")}</ol>` : ""}`;
   };
@@ -2517,13 +2550,22 @@ function renderPlaylist() {
   return `
   ${top("Playlist", "Os áudios das aulas, todo dia")}
   ${sharedBanner()}
-  <section class="card myplay">
-    <div class="cardhead"><span class="cardemo">🎧</span><div><h3>Minha playlist</h3><p class="sub">${mine.length ? `${mine.length} ${mine.length === 1 ? "aula" : "aulas"} · ${mineN} áudios · ≈ ${Math.round(mineSecs / 60)} min` : "Vazia: toque em ＋ Playlist numa aula abaixo"}</p></div></div>
-    ${mineSecs > 32 * 60 ? `<p class="band warn">${emo("⏰", "xs")}<span>Passou de ~30 min. O método pede para tirar as aulas mais antigas.</span><button class="textbtn" data-act="pdropold">Tirar a mais antiga</button></p>` : ""}
-    ${mine.length ? `<div class="chips">${mine.map((f) => `<span class="pchip">${esc(f.path.join(" · ") || f.name)}<button data-act="ptoggleadd" data-id="${esc(f.id)}" aria-label="Tirar da playlist">✕</button></span>`).join("")}</div>
-      <button class="primary" data-act="pmine">${PLAY_SVG}Tocar a playlist</button>` : ""}
-    <p class="foot">Ouça a playlist completa 1 vez por dia, com atenção (pode ser caminhando ou dirigindo). Não leia o texto enquanto ouve. Ao terminar, “Ouvir a Playlist” é marcado na rotina.</p>
-  </section>
+  ${all.length ? `<section class="card myplay">
+    <div class="cardhead"><span class="cardemo">🎧</span><div><h3>Playlist do dia</h3><p class="sub">${L.length} áudios · ≈ ${fmtDur(daySecs)}</p></div></div>
+    <p class="plrange"><span>${esc(folderLabel(list[0]))}</span><i>→</i><span>${esc(folderLabel(list[list.length - 1]))}</span></p>
+    <p class="pllab">O que ouvir</p>
+    <div class="plmodes" role="group" aria-label="O que ouvir">${modes.map(([k, l]) => `<button class="pmode ${q.mode === k ? "on" : ""}" data-act="plqmode" data-id="${k}" aria-pressed="${q.mode === k}">${l}</button>`).join("")}</div>
+    ${q.mode === "last" ? `<label class="plopt"><span>Ouvir as últimas</span><select data-field="plqN" aria-label="Quantas aulas">${nOpts.map((x) => opt(x, `${x} aulas`, x === Number(q.n))).join("")}</select></label>` : ""}
+    ${q.mode === "module" && mods.length ? `<label class="plopt"><span>Módulo</span><select data-field="plqMod">${mods.map((m) => opt(m, m, m === modSel)).join("")}</select></label>` : ""}
+    ${q.mode === "range" ? `<label class="plopt"><span>De</span><select data-field="plqFrom">${all.map((f) => opt(f.id, folderLabel(f), f.id === fromId)).join("")}</select></label>
+      <label class="plopt"><span>Até</span><select data-field="plqTo">${all.map((f) => opt(f.id, folderLabel(f), f.id === toId)).join("")}</select></label>` : ""}
+    ${playingMine ? `<p class="band">${emo("🎧", "xs")}<span>Tocando a playlist do dia: frase ${Q.i + 1} de ${Q.list.length}.</span></p>`
+      : rk > 0 ? `<button class="primary" data-act="presume">${PLAY_SVG}Continuar de onde parei</button>
+      <p class="plres">Frase ${rk + 1} de ${L.length} · ${esc(L[rk].path.join(" · "))}</p>
+      <button class="secondary" data-act="pmine">↺ Começar do início</button>`
+      : `<button class="primary" data-act="pmine">${PLAY_SVG}Ouvir a playlist do dia</button>`}
+    <p class="foot">Toca tudo em sequência, sem parar: da 1ª frase da 1ª aula até a última frase da última aula que você subiu. Se parar no meio, o app guarda onde parou. Ao terminar, “Ouvir a Playlist” é marcado na rotina.</p>
+  </section>` : ""}
   <h2 class="sect">📚 Todas as aulas <small>${all.length}</small><button class="textbtn sectbtn" data-act="pscan" ${driveScan ? "disabled" : ""}>${ic("repeat")}Atualizar</button></h2>
   <p class="howplay">▶ <b>Tudo</b> no módulo: todas as aulas seguidas · ▶ na aula: a aula inteira · toque numa frase: só ela</p>
   ${scanning}
