@@ -6,12 +6,14 @@
   const STAGE_TEXT = {
     1: `<p>Nesta etapa você construirá uma base de compreensão oral e vocabulário em inglês, assim como aprenderá os fundamentos do método “Vergara”, com foco na técnica do estudo de textos com áudio. Duração estimada de cerca de 2 meses; você a terminará com um vocabulário de aproximadamente <b>1.226 palavras únicas</b>.</p>`,
     2: `<p>Você continuará expandindo a sua base de compreensão oral e vocabulário em inglês, e aprenderá e começará a usar a técnica da mineração de frases, que permite expandir o vocabulário de forma altamente eficiente. Duração estimada de cerca de 2 meses; você a terminará com aproximadamente <b>2.416 palavras únicas</b>.</p>`,
-    3: `<p>Após adquirir uma boa base de inglês e do método, você estará preparado para a etapa mais importante do curso: o <b>MAR</b>! O MAR é uma técnica de estudos muito simples, que visa treinar a sua compreensão oral (entender o inglês falado) em alto nível. É aqui que você começa a aprender o inglês de verdade, o mesmo usado em filmes, seriados e conversas entre nativos. Para “sobreviver” nesta etapa, é essencial ter feito as anteriores com dedicação. Duração estimada de 3 meses; você a terminará com aproximadamente <b>3.500 palavras únicas</b>.</p>`,
-    4: `<p>O foco é migrar aos poucos dos estudos bilíngues (português e inglês) para os estudos monolíngues (100% em inglês), com dicionários inglês-inglês, aulas de pronúncia e tópicos gramaticais mais avançados. A transição é essencial para quem deseja a fluência, mas precisa ser feita com calma e da maneira correta. Duração estimada de 3 meses; você a terminará com aproximadamente <b>4.500 palavras únicas</b>.</p>`,
+    3: `<p>Após adquirir uma boa base de inglês e do método, você estará preparado para a etapa mais importante do curso: o <b>MAR</b>! O MAR é uma técnica de estudos muito simples, que visa treinar a sua compreensão oral (entender o inglês falado) em alto nível. É aqui que você começa a aprender o inglês de verdade, o mesmo usado em filmes, seriados e conversas entre nativos. Para “sobreviver” nesta etapa, é essencial ter feito as anteriores com dedicação. Duração estimada de cerca de 3,5 meses; você a terminará com aproximadamente <b>3.500 palavras únicas</b>.</p>`,
+    4: `<p>O foco é migrar aos poucos dos estudos bilíngues (português e inglês) para os estudos monolíngues (100% em inglês), com dicionários inglês-inglês, aulas de pronúncia e tópicos gramaticais mais avançados. A transição é essencial para quem deseja a fluência, mas precisa ser feita com calma e da maneira correta. Duração estimada de cerca de 3,5 meses; você a terminará com aproximadamente <b>4.500 palavras únicas</b>.</p>`,
     5: `<p>É nesta etapa que você atingirá a fluência. Todos os estudos passam a ser 100% em inglês, e alcançar a fluência será questão de tempo e regularidade, pois você já terá a base necessária (mais de 4.500 palavras únicas, ótimas noções de gramática e capacidade de estudar com materiais 100% em inglês). Não tem duração definida: pode levar <b>1 ano</b> se você for muito dedicado, <b>2–3 anos</b> num ritmo médio, ou <b>5 anos ou mais</b> num ritmo lento. Em determinado momento você entenderá tão bem o inglês falado que isso naturalmente lhe dará a capacidade de se comunicar. Essa combinação de alto nível de entendimento com boa comunicação é o que chamamos de fluência.</p>`,
   };
 
-  const STAGE6 = `<p><b>Etapa 6 – Aperfeiçoamento da fala e da escrita (opcional).</b> Técnicas para aperfeiçoar e polir a fala e a escrita, com práticas direcionadas de conversação e produção escrita. É opcional porque a fluência é alcançada na etapa anterior. Permite direcionar os estudos para fins específicos, como escrever muito bem em inglês, aperfeiçoar a pronúncia ou expandir o vocabulário.</p>`;
+  const STAGE6 = `<p><b>Etapa 6 – Aperfeiçoamento da fala e da escrita.</b> Técnicas para aperfeiçoar e polir a fala e a escrita, com práticas direcionadas de conversação e produção escrita. O material do curso a chama de opcional, porque a fluência é alcançada na etapa anterior. Permite direcionar os estudos para fins específicos, como escrever muito bem em inglês, aperfeiçoar a pronúncia ou expandir o vocabulário.</p>
+<p>No curso, esta etapa é a pasta <b>“06 - Final”</b>, com 7 aulas sobre os <b>Output Practice Decks</b> (#001 a #008, 589 frases) e os <b>Decks Temáticos</b> no Anki. A rotina segue com 1 h de Mar e 10 frases monolíngues por dia, mais a revisão dos Output Decks e o treino de escrita e fala.</p>`;
+  STAGE_TEXT[6] = STAGE6;
 
   const METHOD = [
     {
@@ -109,5 +111,17 @@
     },
   ];
 
-  window.METHOD = { COURSE_INTRO, STAGE_TEXT, STAGE6, METHOD };
+  // Orientações da central de ajuda do curso que não aparecem nos passos
+  const TIPS = [
+    ["🗣️", "Escolha um narrador (americano, britânico ou australiano) e fique com ele."],
+    ["🤫", "Não leia em voz alta nas etapas iniciais: isso atrapalha a pronúncia."],
+    ["⏩", "Videoaula em 1,0x; 1,5x só se a aula estiver tranquila."],
+    ["📅", "Estude 1 parte do texto por dia (no máximo 2). Não estude o texto inteiro de uma vez."],
+    ["🔁", "Não precisa reestudar textos antigos: o Anki e a Playlist fazem a revisão."],
+    ["🎬", "YouTube → Filtros → Legendas: prefira legenda manual à gerada automaticamente."],
+    ["📖", "Leitura pode contar no Mar, mas nunca mais que a escuta."],
+    ["🚫", "Conversar com nativos e conteúdo em português não contam como Mar. Não repita o mesmo episódio."],
+  ];
+
+  window.METHOD = { COURSE_INTRO, STAGE_TEXT, STAGE6, METHOD, TIPS };
 })();
