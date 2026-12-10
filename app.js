@@ -785,8 +785,8 @@ function stepsBlock(cur, i, l, steps) {
     if (u.g !== g) { g = u.g; html += `<p class="glabel">${STEP_GROUPS[g]}</p>`; }
     const key = `${i}:${st.id}`;
     const isNext = st.id === nextId;
-    const showHint = isNext || peek === key;
-    const right = `${has(st.id) ? `<span class="xpmini">+${XPV.step}</span>` : ""}${isNext ? "" : `<button class="tipbtn ${peek === key ? "on" : ""}" data-act="peek" data-id="${key}" aria-label="Dica: ${esc(st.label)}">${ic("info")}</button>`}`;
+    const showHint = true;   // a descrição de cada passo fica sempre visível
+    const right = has(st.id) ? `<span class="xpmini">+${XPV.step}</span>` : "";
     html += row({ k: "sub", i, id: st.id, done: has(st.id), title: u.short, lead: emo(u.e, "sm"), cls: `sub ${isNext ? "next" : ""}`, right, tag: isNext ? `<span class="nexttag">Agora · +${XPV.step} XP</span>` : "",
       hint: showHint ? `<span class="full">${esc(st.label)}.</span> ${esc(st.hint)}` : "" });
   });

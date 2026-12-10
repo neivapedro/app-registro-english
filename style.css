@@ -692,3 +692,5 @@ main.enter > *:nth-child(n+6) { animation-delay: 200ms; }
 .more .ic { width: 18px; height: 18px; }
 .more .ic.up { transform: rotate(180deg); }
 .txt > b { flex-wrap: wrap; row-gap: 2px; }
+.swipe.sub { padding-right: 12px; }
+.swipe.sub small { margin-top: 1px; }
