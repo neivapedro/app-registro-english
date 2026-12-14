@@ -20,8 +20,10 @@ progresso, marcado com simples checks.
   tempo, etapas Input → Shadowing → Output e medalhas próprias. Os links são adicionados em
   Ajustes → Vídeos de shadowing e valem para os dois perfis (documento `shared/app` no Firestore).
 - **Método**: o curso em 6 fases (Fundação, Mineração, Mar, Transição, Monolíngue, Escrita e Fala) e o texto completo do
-  Método Mairo Vergara (Desvendar, Praticar, Dominar, Anki, Sentence Mining, tradução bidirecional, shadowing).
-- **Progresso**: metas oficiais de cada etapa (frases no Anki, horas e dias de Mar...).
+  Método Mairo Vergara, com os Fundamentos do tutorial "Como aprender inglês sozinho" (premissa, estude o
+  idioma e não sobre ele, input, por que textos com áudio, organização da rotina, motivação e platô) e as técnicas (Desvendar, Praticar, Dominar, Anki, Sentence Mining, tradução bidirecional, shadowing).
+- **Progresso**: metas oficiais de cada etapa (frases no Anki, horas e dias de Mar...) e o quadro
+  "Você hoje × há 3 meses" (contra o platô, como pede o tutorial do método).
 - **Histórico**: calendário e lista dos dias estudados (dá para corrigir dias anteriores).
 - **Ajustes**: corrigir o módulo atual, exportar/importar backup, sair.
 

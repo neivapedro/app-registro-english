@@ -111,6 +111,76 @@
     },
   ];
 
+  // Fundamentos do tutorial "Como aprender inglês sozinho" (Mairo Vergara)
+  const BASES = [
+    {
+      id: "premissa", icon: "💪", title: "A premissa mais importante",
+      summary: "Qualquer pessoa é 100% capaz de aprender inglês, desde que saiba fazer isso da maneira certa. Os dois fatores decisivos são o método e a motivação.",
+      html: `
+<p><b>“Qualquer pessoa é 100% capaz de aprender inglês desde que saiba fazer isso da maneira certa.”</b> Se você entender bem essa frase, nunca mais terá problemas com o aprendizado do inglês.</p>
+<p>Aprender inglês não é questão de dom ou de “jeito pra coisa”: é uma habilidade adquirida, que qualquer pessoa pode desenvolver a qualquer momento. Existem dois fatores decisivos: <b>a metodologia usada</b> e <b>a motivação</b>, o combustível para qualquer coisa na vida.</p>
+<p>Se você já tentou várias vezes e achou que nada funcionava, provavelmente o problema era o método, não você. Seguindo uma metodologia simples e eficiente, é inevitável aprender, porque todos nós nascemos com essa capacidade.</p>`,
+    },
+    {
+      id: "idioma", icon: "🚗", title: "Estude o idioma, não sobre o idioma",
+      summary: "Gramática é a documentação da língua, não o caminho para aprendê-la. Assim como se aprende a dirigir dirigindo, aprende-se inglês usando o inglês.",
+      html: `
+<p>A maioria das escolas ensina as regras do idioma (a gramática) como base para aprender a língua. Isso é estudar <b>sobre</b> o idioma, e não estudar <b>o</b> idioma, e por isso costuma dar pouco resultado. Os grandes poliglotas não aprendem assim.</p>
+<p>As regras gramaticais apenas documentam algo que já existe: a língua sempre foi aprendida por milhões de pessoas independentemente da gramática. Existem até línguas sem escrita, aprendidas sem regra nenhuma documentada.</p>
+<p><b>Da mesma forma que você aprende a dirigir dirigindo, e não estudando mecânica e física, você aprende inglês usando o idioma, e não estudando as regras e os porquês.</b></p>
+<p>Isso não é ser “anti-gramática”: ela é aprendida aos poucos, de forma natural, e em níveis avançados um estudo de gramática pode refinar ainda mais o seu inglês. No começo, deixe a gramática como complemento.</p>
+<p>Aprender inglês é <b>simples</b>, mas não é fácil: exige dedicação, disciplina e tempo. “Ninguém falou que ia ser fácil, apenas que ia valer a pena.”</p>`,
+    },
+    {
+      id: "input", icon: "📥", title: "Input: a alma do aprendizado",
+      summary: "Input é tudo o que você lê, ouve e assiste no idioma. Aprendemos um idioma quando entendemos mensagens nele: o input deve ser sempre a prioridade.",
+      html: `
+<p><b>Input</b> (“entrada”) é toda forma de absorver o idioma: ler, ouvir, assistir e seus derivados. A habilidade mais importante para se comunicar é <b>entender mensagens</b> no idioma. O professor Stephen Krashen, referência acadêmica do método, defende que aprendemos um idioma quando entendemos mensagens nele.</p>
+<p>É absorvendo centenas e milhares de mensagens que você aprende os padrões da língua, adquire vocabulário em contexto, absorve a gramática naturalmente e, acima de tudo, desenvolve a capacidade de <b>entender o inglês falado</b>.</p>
+<p>Sem input suficiente, o aluno costuma:</p>
+<ol>
+<li>Falar e escrever algumas coisas, mas não entender os nativos;</li>
+<li>Não conseguir manter uma conversa;</li>
+<li>Travar ao montar frases, pensando nas regras;</li>
+<li>Ficar preso no básico ou intermediário, inventando estruturas que não existem.</li>
+</ol>
+<p><b>Resumo:</b> pelo input você leva o inglês para dentro do cérebro, para depois externalizá-lo (falar e escrever). Mesmo depois de conseguir conversar, o volume de input deve ser sempre muito maior que o de output.</p>`,
+    },
+    {
+      id: "vantagens", icon: "🎯", title: "Por que estudar textos com áudio",
+      summary: "É o coração do método, principalmente nos primeiros 6 a 12 meses: ensina palavras em contexto, gramática sem esforço, escrita, pronúncia e compreensão oral de uma vez.",
+      html: `
+<p>O estudo de textos com áudio transforma um conteúdo que você não entende em um conteúdo quase totalmente compreensível (de 70% a 95%). É a técnica que você precisa praticar dia após dia, principalmente nos primeiros seis meses a um ano.</p>
+<ol>
+<li><b>Palavras novas em contexto:</b> muito mais fácil de aprender do que palavras soltas. Mais avançado, você pode direcionar os textos para a sua área (por exemplo, tecnologia ou engenharia).</li>
+<li><b>Como as palavras se comportam:</b> evita traduções literais. Quem aprende por regras diria “Peter is with my car today”; quem absorve textos aprende o natural: <b>“Peter has my car today.”</b></li>
+<li><b>Gramática sem esforço:</b> não “brigue com o idioma”. Viu “I’m going to school”? Aprenda a frase como ela é. As mesmas estruturas voltam em outros textos, numa bola de neve de aprendizado.</li>
+<li><b>Escrita:</b> de tanto ler, ouvir e repetir, você internaliza as estruturas, e isso aparece quando você escreve.</li>
+<li><b>Pronúncia:</b> ouvindo dezenas de vezes, você absorve a pronúncia e o ritmo, e passa a “ouvir a voz do narrador” na mente.</li>
+<li><b>Entender o idioma falado:</b> ouvir algo que você não entende é ouvir barulho. Os textos com áudio constroem a base para, em 6 meses a 1 ano, entender vídeos, séries e podcasts em inglês.</li>
+</ol>
+<p>Entre um aplicativo que treina partes do idioma e o estudo de textos com áudio, prefira sempre os textos com áudio.</p>`,
+    },
+    {
+      id: "organizar", icon: "🗓️", title: "Como organizar e quanto estudar por dia",
+      summary: "Qualquer plano é melhor que nenhum. 10 minutos por dia já garantem progresso; use o “tempo morto”. Textos com áudio são sempre a prioridade.",
+      html: `
+<p>O tempo de estudo por dia depende da rotina de cada um. O importante é <b>ter uma rotina</b>: “qualquer plano é melhor que nenhum plano”. O progresso é proporcional ao tempo investido, mas <b>se você só tem 10 minutos por dia, isso é melhor que nada e garante o seu progresso.</b></p>
+<p>Aproveite o <b>“tempo morto”</b>: lavar a louça, fazer exercício, caminhar, dirigir, ônibus… Esses momentos podem somar 10, 20 ou 30 minutos de estudo por dia (aqui no app, é a hora da Playlist e do Mar).</p>
+<p>O coração dos estudos é o <b>estudo de textos com áudio</b>. Anki, Sentence Mining, tradução bidirecional e shadowing complementam, mas nunca devem substituir os textos com áudio ou ter prioridade sobre eles.</p>`,
+    },
+    {
+      id: "motivacao", icon: "🔥", title: "Motivação e o platô",
+      summary: "Sentir que parou de evoluir (o platô) é normal e falso. Compare-se com você mesmo de 3 meses atrás, nunca com outra pessoa.",
+      html: `
+<p>A motivação é o combustível. Você pode ter o melhor método do mundo, mas o sucesso depende de você: comprometimento, paciência e um passo de cada vez.</p>
+<p><b>Pense:</b> se você começar agora, como estará o seu inglês daqui a 2 anos? Começando ou não, os 2 anos vão passar, e o resultado pode ser frustração ou vitória.</p>
+<p>O <b>platô</b> é a fase em que você sente que não está aprendendo. Ele é normal, pode acontecer várias vezes e a sensação é falsa: estudando com regularidade e com um método eficiente, você está sempre melhorando. Quando ele vier, aumente a motivação, a disciplina e, se puder, a carga de estudos.</p>
+<p><b>Compare-se com você mesmo:</b> há três meses você sabia tanto inglês quanto hoje? Nunca se compare com outra pessoa, pois você não conhece a realidade dela. Na aba Progresso, o quadro <b>“Você hoje × há 3 meses”</b> faz essa comparação para você.</p>
+<p>“O que separa um perdedor de um campeão são suas atitudes com relação aos obstáculos.”</p>`,
+    },
+  ];
+
   // Orientações da central de ajuda do curso que não aparecem nos passos
   const TIPS = [
     ["🗣️", "Escolha um narrador (americano, britânico ou australiano) e fique com ele."],
@@ -123,5 +193,5 @@
     ["🚫", "Conversar com nativos e conteúdo em português não contam como Mar. Não repita o mesmo episódio."],
   ];
 
-  window.METHOD = { COURSE_INTRO, STAGE_TEXT, STAGE6, METHOD, TIPS };
+  window.METHOD = { COURSE_INTRO, STAGE_TEXT, STAGE6, METHOD, BASES, TIPS };
 })();

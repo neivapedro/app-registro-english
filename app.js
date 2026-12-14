@@ -406,6 +406,7 @@ function act(name, el) {
     case "pback": audioEl.currentTime = Math.max(0, audioEl.currentTime - 5); break;
     case "pfwd": audioEl.currentTime = Math.min(audioEl.duration || 0, audioEl.currentTime + 5); break;
     case "pstop": stopAudio(); break;
+    case "prep": Q.rep = !Q.rep; render(); toast(Q.rep ? "🔁 Repetindo sem parar" : "Repetição desligada"); break;
     case "peek": peek = peek === id ? "" : id; render(); break;
     case "tip": showTip = !showTip; render(); break;
     case "tipok": try { localStorage.setItem(TIP_KEY, "1"); } catch {} showTip = false; render(); break;
@@ -1301,6 +1302,43 @@ function listenProgress() {
   </section>`;
 }
 
+// "Você hoje × há 3 meses": o tutorial pede para se comparar só com você mesmo (contra o platô)
+function snapshotAt(cut) {
+  let aulas = 0;
+  for (const m of Object.values(S.mods || {})) for (const l of (m.lessons || [])) if (l && l.done && l.done <= cut) aulas++;
+  let frases = 0, mar = 0;
+  const on = new Set();
+  for (const [d, x] of Object.entries(S.days || {})) {
+    if (d > cut || !x) continue;
+    const v = x.vals || {};
+    const active = Object.values(x.checks || {}).some(Boolean) || Object.values(v).some((n) => Number(n) > 0);
+    if (!active) continue;
+    frases += Number(v.frases || 0); mar += Number(v.mar || 0); on.add(d);
+  }
+  for (const m of Object.values(S.mods || {})) {
+    for (const l of (m.lessons || [])) {
+      if (!l || l.done > cut) continue;
+      if (l.done) on.add(l.done);
+      for (const d of Object.values(l.sub || {})) if (d && d <= cut) on.add(d);   // passos feitos também contam como dia de estudo
+    }
+  }
+  const first = [...on].sort()[0] || "";
+  return { aulas, frases, mar: mar / 60, dias: on.size, first };
+}
+function compareCard() {
+  const t = todayStr(), cut = addDays(t, -90);
+  const now = snapshotAt(t), then = snapshotAt(cut);
+  if (!now.dias && !now.aulas) return "";
+  const rows = [["📚", "Aulas concluídas", then.aulas, now.aulas, fmtInt], ["⛏️", "Frases mineradas", then.frases, now.frases, fmtInt], ["🌊", "Horas de Mar", then.mar, now.mar, (x) => `${fmtNum(x)}h`], ["🗓️", "Dias estudados", then.dias, now.dias, fmtInt]];
+  const started = now.first && now.first > cut;
+  return `<section class="card cmp">
+    <div class="cardhead"><span class="cardemo">📈</span><div><h3>Você hoje × há 3 meses</h3><p class="sub">Compare-se só com você mesmo. Sentir que parou (o platô) é normal.</p></div></div>
+    <div class="cmphead"><span></span><small>${started ? "início" : br(cut)}</small><small>hoje</small><small></small></div>
+    ${rows.map(([e, l, a, b, f]) => { const d = b - a; return `<div class="cmprow"><span>${emo(e, "xs")}${l}</span><b class="was">${f(a)}</b><b>${f(b)}</b><em class="${d > 0 ? "up" : ""}">${d > 0 ? `+${f(d)}` : "—"}</em></div>`; }).join("")}
+    <p class="foot">${started ? `Você começou a registrar em ${br(now.first)}: tudo isso veio desde então. 👏` : "Cada aula estudada e treinada é inglês que entrou na sua cabeça."}</p>
+  </section>`;
+}
+
 function renderProgress() {
   const cur = stageOf(S.cur.module);
   const lv = G.level;
@@ -1363,6 +1401,7 @@ function renderProgress() {
     ${tile("🃏", fmtInt(G.cards.total), null, "Cards no Anki", `meta ${C.ANKI_TARGET.toLocaleString("pt-BR")}${G.cards.manual ? "" : " · pelas frases registradas"}`, bar((G.cards.total / C.ANKI_TARGET) * 100, "", "anki"))}
     ${tile("🌊", `${fmtNum(marTotal)}h`, null, "Horas de Mar", `${marDays} ${marDays === 1 ? "dia" : "dias"} com Mar · ref. 2.000 h`, bar((marTotal / 2000) * 100, "", "mar"))}
   </div>
+  ${compareCard()}
   ${ankiCard()}
   ${marCard()}
   ${listenProgress()}
@@ -1389,8 +1428,9 @@ function readerView() {
     over = `Etapa ${st.n} · ${modsLabel(st)} · ${aulas} aulas · ${st.months}`;
     title = `${st.emoji} ${esc(st.name)}`; lead = esc(st.resumo); body = M.STAGE_TEXT[st.n] || ""; style = tint(st); banner = art(st.n);
   } else {
-    const x = M.METHOD.find((m) => m.id === id);
-    over = "Método Mairo Vergara"; title = `${x.icon} ${esc(x.title)}`; lead = esc(x.summary); body = x.html;
+    const x = M.METHOD.find((m) => m.id === id) || (M.BASES || []).find((m) => m.id === id);
+    if (!x) { reading = ""; return renderMethod(); }
+    over = (M.BASES || []).includes(x) ? "Fundamentos do método" : "Método Mairo Vergara"; title = `${x.icon} ${esc(x.title)}`; lead = esc(x.summary); body = x.html;
   }
   return `<div class="reader tint" style="${style}">
     <button class="back" data-act="read" data-id="">${ic("left")}Método</button>
@@ -1431,6 +1471,12 @@ function renderMethod() {
       <div class="cardhead"><span class="cardemo">💡</span><div><h3>Dicas do método</h3><p class="sub">Orientações da central de ajuda do curso</p></div></div>
       <ul class="tiplist">${(M.TIPS || []).map(([e, t]) => `<li>${emo(e, "sm")}<span>${esc(t)}</span></li>`).join("")}</ul>
     </section>
+    <h2 class="sect">📚 Fundamentos</h2>
+    <div class="mcards">
+      ${(M.BASES || []).map((x, k) => `<button class="mcard" data-act="read" data-id="m:${x.id}" style="--k:${k}">
+        <span class="mico">${x.icon}</span><span class="txt"><b>${esc(x.title)}</b><small>${esc(x.summary)}</small></span>${ic("right", "go")}</button>`).join("")}
+    </div>
+    <h2 class="sect">🛠️ As técnicas</h2>
     <div class="mcards">
       ${M.METHOD.map((x, k) => `<button class="mcard" data-act="read" data-id="m:${x.id}" style="--k:${k}">
         <span class="mico">${x.icon}</span><span class="txt"><b>${esc(x.title)}</b><small>${esc(x.summary)}</small></span>${ic("right", "go")}</button>`).join("")}
@@ -2208,11 +2254,13 @@ function renderShadow() {
       <button class="stp" data-act="shadd" data-n="5" aria-label="Mais 5 minutos">${ic("plus")}</button></div></div>` : ""}
   </section>
   <details class="card howto">
-    <summary><span class="cardemo">🧭</span><span><b>Como treinar</b><small>3 etapas e 5 regras</small></span>${ic("chev")}</summary>
+    <summary><span class="cardemo">🧭</span><span><b>Como treinar</b><small>os 5 passos do método e dicas</small></span>${ic("chev")}</summary>
     <ol class="steplist">
-      <li><b>👂 Input:</b> ouça o trecho e entenda o que está sendo dito (legenda em inglês ajuda).</li>
-      <li><b>🗣️ Shadowing:</b> fale junto, com um pequeno atraso, imitando pronúncia, entonação, ritmo e pausas. Siga em frente mesmo errando.</li>
-      <li><b>💬 Output:</b> sem o áudio, crie frases suas com as expressões do vídeo.</li>
+      <li><b>📄 Um texto com áudio:</b> de preferência curto e que você já estudou e domina.</li>
+      <li><b>👂 Ler e ouvir:</b> algumas vezes, prestando muita atenção na entonação e na pronúncia.</li>
+      <li><b>📖🗣️ Falar junto lendo:</b> leia junto com o narrador, imitando ritmo e entonação, até quase decorar.</li>
+      <li><b>🗣️ Falar junto sem ler:</b> fale com o narrador, na mesma velocidade, várias e várias vezes.</li>
+      <li><b>🎤 Falar sozinho:</b> sem ler e sem ouvir, com a mesma velocidade, entonação, ritmo e pronúncia.</li>
     </ol>
     <ul class="tiplist">
       <li>${emo("✂️", "sm")}<span>Trechos curtos: de 30 segundos a 1 minuto. Use a barra do vídeo para voltar.</span></li>
@@ -2222,6 +2270,14 @@ function renderShadow() {
       <li>${emo("⏱️", "sm")}<span>10 a 15 minutos por dia rendem mais que uma sessão longa por semana. Se estiver rápido, diminua a velocidade na engrenagem do player.</span></li>
     </ul>
   </details>
+  <section class="card shaulas">
+    <div class="cardhead"><span class="cardemo">🎧</span><div><h3>Shadowing com as suas aulas</h3><p class="sub">O método indica um texto que você já estudou e domina: os áudios das suas aulas são ideais.</p></div></div>
+    <ol class="steplist">
+      <li>Na Playlist, abra a aula e toque no ▶ dela (ou numa frase).</li>
+      <li>No player, ligue o <b>🔁 Repetir</b> para treinar sem parar.</li>
+    </ol>
+    <button class="secondary" data-act="tab" data-id="playlist">Abrir a Playlist</button>
+  </section>
   <h2 class="sect">🎬 Vídeos <small>${SH.videos.length}</small><button class="textbtn sectbtn" data-act="shmanage">${ic("plus")}Adicionar</button></h2>
   ${SH.videos.length ? `<div class="vgrid">${vids}</div>` : `<section class="card empty"><span class="bigemo">🎬</span><p>Nenhum vídeo ainda.<br>Adicione links do YouTube em Ajustes.</p><button class="primary" data-act="shmanage">Adicionar vídeos</button></section>`}
   <h2 class="sect">🏅 Medalhas do shadowing <small>${got} de ${bl.length}</small></h2>
@@ -2412,7 +2468,7 @@ function resumeAt(list) {   // frase onde parou, se ela ainda faz parte da playl
 function setPlq(patch) { update((s) => { s.plq = { ...plq(), ...patch }; }); }
 function playList(list, i = 0, kind = "") {
   if (!list.length) return;
-  Q = { list, i: Math.max(0, Math.min(i, list.length - 1)), kind, errs: 0 };
+  Q = { list, i: Math.max(0, Math.min(i, list.length - 1)), kind, errs: 0, rep: kind !== "mine" && !!Q.rep };
   loadTrack(true);
 }
 function loadTrack(play) {
@@ -2430,6 +2486,7 @@ function loadTrack(play) {
 }
 function nextTrack(auto) {
   if (Q.i < Q.list.length - 1) { Q.i++; loadTrack(true); return; }
+  if (auto && Q.rep && Q.kind !== "mine" && Q.errs < 3) { Q.i = 0; loadTrack(true); return; }   // 🔁 repetir (shadowing, praticar)
   if (auto) {
     const kind = Q.kind;
     Q = { list: [], i: -1, kind: "", errs: 0 }; audioEl.removeAttribute("src"); audioEl.load(); render();
@@ -2494,7 +2551,7 @@ function miniPlayer() {
   if (Q.i < 0 || !Q.list[Q.i]) return "";
   const t = Q.list[Q.i];
   return `<div class="mini" id="mini" role="region" aria-label="Player da Playlist">
-    <div class="mtop"><span class="memo">🎵</span><span class="mtxt"><b>${esc(trackName(t.name))}</b><small>${esc(t.path.join(" · "))} · ${Q.i + 1}/${Q.list.length}</small></span><button class="iconbtn mclose" data-act="pstop" aria-label="Fechar o player">✕</button></div>
+    <div class="mtop"><span class="memo">🎵</span><span class="mtxt"><b>${esc(trackName(t.name))}</b><small>${esc(t.path.join(" · "))} · ${Q.i + 1}/${Q.list.length}</small></span>${Q.kind !== "mine" ? `<button class="iconbtn mrep ${Q.rep ? "on" : ""}" data-act="prep" aria-pressed="${!!Q.rep}" aria-label="Repetir sem parar">${ic("repeat")}</button>` : ""}<button class="iconbtn mclose" data-act="pstop" aria-label="Fechar o player">✕</button></div>
     <input type="range" id="mpbar" min="0" max="1" step="0.1" value="0" aria-label="Posição do áudio">
     <div class="mctl"><span id="mpcur">0:00</span>
       <button class="mbtn" data-act="pprev" aria-label="Anterior"><svg viewBox="0 0 24 24" class="fill"><path d="M7 6h2v12H7zM20 6v12l-9-6z"/></svg></button>

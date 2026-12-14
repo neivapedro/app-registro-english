@@ -930,3 +930,19 @@ details.fgroup > summary small { margin-right: 4px; }
 .myplay .secondary { margin-top: 8px; }
 .plres { margin: 8px 2px 0; font-size: .8125rem; color: var(--ink2); text-align: center; }
 .myplay .band { margin: 6px 0 0; }
+/* repetir no player */
+.mrep { margin: 0; width: 36px; height: 36px; color: var(--ink3); border-radius: 50%; }
+.mrep .ic { width: 18px; height: 18px; }
+.mrep.on { color: #fff; background: var(--ph-base); }
+.shaulas .steplist { margin-top: 4px; }
+.shaulas .secondary { margin-top: 10px; }
+/* você hoje × há 3 meses */
+.cmphead, .cmprow { display: grid; grid-template-columns: 1fr 56px 56px 56px; gap: 6px; align-items: center; }
+.cmphead { margin: 4px 0 2px; } .cmphead small { text-align: right; font-size: .6875rem; color: var(--ink3); font-weight: 600; }
+.cmprow { padding: 8px 0; border-top: 1px solid var(--sep); font-size: .875rem; }
+.cmprow > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cmprow b { text-align: right; font-variant-numeric: tabular-nums; }
+.cmprow b.was { color: var(--ink3); font-weight: 600; }
+.cmprow em { text-align: right; font-style: normal; font-size: .8125rem; font-weight: 700; color: var(--ink3); }
+.cmprow em.up { color: var(--ok); }
+.cmp .foot { margin: 10px 0 0; }
